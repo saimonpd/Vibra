@@ -40,64 +40,104 @@ Alumno escribe "motivado" ──► Vibra la clasifica (positivo) ──► apar
 | Frontend | requests + python-dotenv | Llamadas a la API y lectura de `.env` |
 | Datos | Fichero JSON Lines | Persistencia sencilla, sin base de datos |
 
-## Inicio rápido
-
-### Requisitos
-
-- Python 3.10 o superior
-- Git
-- Windows con PowerShell (los comandos están pensados para él)
-- Una versión reciente de Streamlit (el código usa `st.navigation` y `st.pills`)
-
 ### Instalación y arranque
 
-Necesitas **dos terminales**: una para el backend y otra para el frontend.
+## Requisitos
 
-1. Clona el repositorio y entra en la carpeta:
+- **Python entre 3.10 y 3.13** (recomendado 3.13). Evita versiones recién salidas: algunas librerías (como `pyarrow`, que usa Streamlit) tardan en publicar paquetes precompilados y la instalación falla.
+- Git
+- Windows (PowerShell) o macOS (Terminal, zsh)
+- Una versión reciente de Streamlit (el código usa `st.navigation` y `st.pills`)
 
-   ```powershell
-   git clone <URL-del-repositorio>
-   cd Vibra
-   ```
+## Instalación y ejecución
 
-2. En la **primera terminal**, arranca el backend:
+Necesitas **dos terminales**, una para el backend y otra para el frontend. Los comandos cambian según el sistema operativo; el código es el mismo.
 
-   ```powershell
-   cd backend
-   python -m venv venv
-   .\venv\Scripts\Activate.ps1
-   python -m pip install -r requirements.txt
-   python -m uvicorn main:app --reload --port 8000
-   ```
+| Acción | Windows (PowerShell) | macOS (Terminal) |
+|---|---|---|
+| Crear el entorno virtual | `python -m venv venv` | `python3.13 -m venv venv` |
+| Activarlo | `.\venv\Scripts\Activate.ps1` | `source venv/bin/activate` |
+| Copiar la plantilla de configuración | `copy .env.example .env` | `cp .env.example .env` |
 
-3. Comprueba que funciona: abre <http://127.0.0.1:8000/salud>. Debes ver `{"estado":"ok","total_registros":...}`.
+> Una vez activado el entorno (verás `(venv)` al inicio de la línea), `python` apunta siempre al Python del entorno en ambos sistemas.
 
-4. En la **segunda terminal**, prepara el frontend:
+### 1. Backend
 
-   ```powershell
-   cd frontend
-   python -m venv venv
-   .\venv\Scripts\Activate.ps1
-   python -m pip install -r requirements.txt
-   copy .env.example .env
-   ```
+**Windows**
 
-5. Abre `.env` y escribe la dirección de tu API:
+```powershell
+cd backend
+python -m venv venv
+.\venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+python -m uvicorn main:app --reload --port 8000
+```
 
-   ```text
-   API_URL=http://127.0.0.1:8000
-   ```
+**macOS**
 
-6. Arranca la interfaz:
+```bash
+cd backend
+python3.13 -m venv venv
+source venv/bin/activate
+python -m pip install -r requirements.txt
+python -m uvicorn main:app --reload --port 8000
+```
 
-   ```powershell
-   python -m streamlit run app.py
-   ```
+La API queda disponible en http://127.0.0.1:8000 y su documentación interactiva en http://127.0.0.1:8000/docs.
 
-7. Abre <http://localhost:8501>. Si todo ha ido bien, verás la portada de Vibra.
+### 2. Frontend
 
-> **Importante:** `.env` nunca se sube a Git (está en `.gitignore`). Lo que se comparte es `.env.example`, que solo lista los nombres de las variables.
+**Windows**
 
+```powershell
+cd frontend
+python -m venv venv
+.\venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+copy .env.example .env
+```
+
+**macOS**
+
+```bash
+cd frontend
+python3.13 -m venv venv
+source venv/bin/activate
+python -m pip install -r requirements.txt
+cp .env.example .env
+```
+
+Abre `.env` y escribe la dirección de tu API. En local:
+
+```text
+API_URL=http://127.0.0.1:8000
+```
+
+Y arranca la interfaz (igual en ambos sistemas):
+
+```bash
+python -m streamlit run app.py
+```
+
+Se abre en http://localhost:8501.
+
+> ⚠️ El archivo `.env` **nunca se sube a Git** (está en `.gitignore`). Lo que se comparte es `.env.example`, que solo lista los nombres de las variables, sin valores. Por eso hay que crearlo en cada ordenador nuevo.
+
+### Problemas frecuentes
+
+| Problema | Sistema | Solución |
+|---|---|---|
+| PowerShell bloquea `Activate.ps1` | Windows | `Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope Process` (solo afecta a esa terminal) |
+| `pip.exe` bloqueado por Windows Defender | Windows | Usar siempre `python -m pip ...` |
+| `Failed building wheel for pyarrow` / `Could not find a package configuration file provided by "Arrow"` | Todos | El entorno usa un Python demasiado nuevo (p. ej. 3.15) y `pyarrow` no tiene paquete precompilado. Borra el entorno (`deactivate` y luego `rm -rf venv`), créalo con Python 3.13 (`python3.13 -m venv venv`) y vuelve a instalar |
+| `zsh: command not found: python` | macOS | Fuera del entorno virtual usa `python3`. Dentro del entorno (con `(venv)` visible) `python` ya funciona |
+| `python3.13: command not found` | macOS | Instálalo con `brew install python@3.13` o desde python.org |
+| `No module named '...'` | Todos | Faltan dependencias: activa el entorno y ejecuta `python -m pip install -r requirements.txt` |
+| `externally-managed-environment` al instalar | macOS | Estás instalando fuera del entorno virtual. Actívalo con `source venv/bin/activate` y comprueba que ves `(venv)` |
+| Error compilando `wordcloud` u otra librería | macOS | Instala las herramientas de compilación: `xcode-select --install` y reintenta |
+| No veo el archivo `.env` en Finder | macOS | Los archivos que empiezan por punto están ocultos. Pulsa `Cmd + Shift + .` o ábrelo con `nano .env` |
+| El cuestionario dice que no ha podido cargar el formulario | Todos | Comprueba que el backend está arrancado, que `API_URL` en `.env` es correcta y que `http://127.0.0.1:8000/salud` responde |
+| `cannot import name 'load_dotenv'` | Todos | Está instalado el paquete equivocado. Desinstala `dotenv` e instala `python-dotenv` |
 ## Uso
 
 ### Enviar una palabra
@@ -156,18 +196,6 @@ Cada módulo (`backend/` y `frontend/`) tiene su propio entorno virtual `venv/` 
 
 - [Referencia de la API](docs/referencia-api.md): rutas, parámetros, respuestas y errores.
 - [Arquitectura y decisiones de diseño](docs/arquitectura.md): cómo se conectan las piezas y por qué se hicieron así.
-
-## Solución de problemas
-
-| Problema | Solución |
-|---|---|
-| PowerShell bloquea `Activate.ps1` | Ejecuta `Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope Process`. Solo afecta a esa terminal. |
-| `pip.exe` bloqueado por Windows Defender | Usa siempre `python -m pip ...`. |
-| `No module named '...'` | Activa el venv y ejecuta `python -m pip install -r requirements.txt`. |
-| `cannot import name 'load_dotenv'` | Está instalado el paquete equivocado. Desinstala `dotenv` e instala `python-dotenv`. |
-| El cuestionario dice que no puede cargar el formulario | Comprueba que el backend está arrancado, que `API_URL` en `.env` es correcta y que <http://127.0.0.1:8000/salud> responde. |
-| La página Nube dice que el servicio no está disponible | Aplica el mismo diagnóstico y prueba <http://127.0.0.1:8000/conteo>. |
-| Una palabra aparece en negro en la nube | Es una palabra `pendiente`: aún no está clasificada. Ver [Arquitectura](docs/arquitectura.md#palabras-pendientes). |
 
 ## Privacidad
 
