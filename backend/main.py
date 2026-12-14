@@ -6,6 +6,10 @@ from pathlib import Path
 from database.repository.palabras_repository import RepositorioPalabras
 from utils.analizador import clasificar
 from utils.conteo_palabras import ConteoPalabra, conteo_palabras
+from utils.normalizador import normalizar
+from schemas.palabra_schema import Entrada, EntradaGuardada
+from utils.gestor_pendientes import procesar_pendientes
+
 
 app = FastAPI(
     title="Vibra API",
@@ -24,28 +28,29 @@ app.add_middleware( # añade un middleware a mi web: capa intermedia que interce
     allow_headers=["*"], # controla que cabeceras HTTP custom pueden enviarme (Authorization, Content-Type...)
 )
 
-FICHERO = Path(__file__).parent / "database" / "palabras.jsonl"
+FICHERO_PALABRAS = Path(__file__).parent / "database" / "palabras.jsonl"
+FICHERO_PENDIENTES = Path(__file__).parent / "database" / "pendientes.jsonl"
 
-repo = RepositorioPalabras(FICHERO)
-
-class Entrada(BaseModel):
-    palabra: str = Field(..., min_length=1, max_length=30)
-
-class EntradaGuardada(Entrada):
-    palabra: str
-    sentimiento: str
-    fecha: str
-
+repo = RepositorioPalabras(FICHERO_PALABRAS)
+repo_pendientes = RepositorioPalabras(FICHERO_PENDIENTES)
 
 @app.post("/palabras", response_model=EntradaGuardada)
 def anadir_palabra(entrada: Entrada):
     """Recibe una palabra, calcula su sentimiento y la guarda."""
-    palabra = entrada.palabra.strip().lower()
-    return repo.guardar(
-        palabra=palabra,
-        sentimiento=clasificar(palabra),
-        fecha=datetime.now().isoformat(timespec="seconds"),
-    )
+    palabra = entrada.palabra
+    palabra_analizada = clasificar(palabra)
+    if palabra_analizada in ["positivo", "negativo", "neutro"]:
+        return repo.guardar(
+            palabra=palabra,
+            sentimiento=palabra_analizada,
+            fecha=datetime.now().isoformat(timespec="seconds"),
+        )
+    else:
+        return repo_pendientes.guardar(
+                palabra=palabra,
+                sentimiento="pendiente",
+                fecha=datetime.now().isoformat(timespec="seconds"),
+        )
 
 @app.get("/listapalabras", response_model=list[EntradaGuardada])
 def obtener_palabras(dia: str | None = None):
@@ -59,3 +64,8 @@ def conteo(dia: str | None = None):
 @app.get("/salud")
 def salud():
     return {"estado": "ok", "total_registros": repo.contar_registros()}
+
+@app.post("/pendientes/procesar")
+def procesar():
+    """Procesa las palabras pendientes, devuelve: cuantos analizados y faltan por analizar (pendiente y no-emocion)"""
+    return procesar_pendientes(repo, repo_pendientes)

@@ -1,17 +1,7 @@
 from collections import Counter
-
 from pydantic import BaseModel
-
 from database.repository.palabras_repository import RepositorioPalabras
-
-
-class ConteoPalabra(BaseModel):
-    """Una fila del resultado: una palabra con su sentimiento y cuántas veces se repite."""
-    palabra: str
-    sentimiento: str
-    cantidad: int
-    fecha: str  # fecha del último registro de esa palabra
-
+from schemas.palabra_schema import ConteoPalabra
 
 def conteo_palabras(repo: RepositorioPalabras, dia: str | None = None) -> list[ConteoPalabra]:
     """1. Pide los registros al repositorio. 2. Los cuenta. 3. Devuelve el resultado."""

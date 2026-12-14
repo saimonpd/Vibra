@@ -1,7 +1,6 @@
 from google import genai
 from dotenv import load_dotenv
 from utils.normalizador import normalizar
-
 import os
 
 load_dotenv()
@@ -18,7 +17,12 @@ def _llamada_IA(palabra:str):
     """Recibe una palabra tipo string, llama a la IA para que analice la palabra y devuelve su sentimiento."""
     interaction = client.interactions.create(
         model="gemini-3.1-flash-lite",
-        input=f"Tienes que analizar el sentimiento de esta palabra: {palabra}. Consulta en fuentes fiables, como el diccionario de la RAE. Y responde unicamente con la respuesta final, si dudas, me respondes como pendiente (positivo/neutral/negativo)"
+        input=f"""Clasifica esta palabra: {palabra} según la emoción que expresa un alumno al describir cómo se siente.
+                    Responde SOLO con una de estas opciones:
+                    - positivo
+                    - neutro      (emoción neutra, como "indiferente" o "normal")
+                    - negativo
+                    - no_emocion  (la palabra no describe un estado de ánimo)"""
     )
     resultado = interaction.output_text
     return resultado  
