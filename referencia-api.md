@@ -1,121 +1,166 @@
 # Referencia de la API
-
+ 
 Documento de **consulta**: describe qué hace cada ruta, sin explicar por qué se diseñó así (eso está en [Arquitectura](arquitectura.md)). Para probar las rutas de forma interactiva, abre `/docs` con el backend arrancado.
-
+ 
 - **URL base en local:** `http://127.0.0.1:8000`
 - **Formato:** JSON
 - **Autenticación:** ninguna
-
+ 
 ## Resumen de rutas
-
+ 
 | Método | Ruta | Descripción |
 |---|---|---|
-| POST | `/palabras` | Guarda una palabra, calculando su sentimiento y su fecha |
-| GET | `/listapalabras` | Lista los registros guardados |
+| POST | `/palabras` | Registra una palabra: al historial si es conocida, a la cola de pendientes si no |
+| GET | `/listapalabras` | Lista los registros del historial |
 | GET | `/conteo` | Cuenta las repeticiones por palabra y sentimiento |
 | GET | `/salud` | Comprueba que la API está viva |
-
+| POST | `/pendientes/procesar` | Analiza con la IA una ronda de palabras pendientes |
+ 
 ## Modelo de datos
-
-Cada registro guardado tiene tres campos:
-
+ 
+Cada registro tiene tres campos, tanto en el historial como en la cola:
+ 
 | Campo | Tipo | Descripción |
 |---|---|---|
-| `palabra` | texto | Palabra normalizada a minúsculas y sin espacios sobrantes |
-| `sentimiento` | texto | `positivo`, `neutro`, `negativo` o `pendiente` |
-| `fecha` | texto (ISO 8601) | Fecha y hora del envío, sin zona horaria. La pone siempre el servidor |
-
+| `palabra` | texto | Palabra tal como la envió el cliente |
+| `sentimiento` | texto | Ver la tabla siguiente |
+| `fecha` | texto (ISO 8601) | Fecha y hora del envío, sin zona horaria. La pone siempre el servidor y se conserva al pasar de la cola al historial |
+ 
+Valores de `sentimiento`:
+ 
+| Valor | Dónde aparece | Significado |
+|---|---|---|
+| `positivo`, `neutro`, `negativo` | Historial (`palabras.jsonl`) | Palabra clasificada |
+| `pendiente` | Cola (`pendientes.jsonl`) | Espera a que la IA la analice |
+| `no_emocion` | Cola (`pendientes.jsonl`) | La IA dice que no describe un estado de ánimo; espera revisión humana |
+ 
+> En el historial pueden quedar registros antiguos con `pendiente`, guardados antes de que existiera la cola.
+ 
 ## POST /palabras
-
-Guarda una palabra. El cliente solo envía la palabra: el sentimiento y la fecha los calcula el servidor.
-
+ 
+Registra una palabra. El cliente solo envía la palabra: el sentimiento y la fecha los calcula el servidor. Esta ruta **no llama a la IA**: solo consulta el diccionario de emociones conocidas.
+ 
 **Cuerpo de la petición**
-
+ 
 | Campo | Tipo | Obligatorio | Restricciones |
 |---|---|---|---|
 | `palabra` | texto | Sí | Entre 1 y 30 caracteres |
-
+ 
 ```json
 { "palabra": "motivado" }
 ```
-
-**Respuesta 200**
-
+ 
+**Respuesta 200 — palabra conocida** (se guarda en el historial)
+ 
 ```json
 { "palabra": "motivado", "sentimiento": "positivo", "fecha": "2026-11-23T09:26:19" }
 ```
-
+ 
+**Respuesta 200 — palabra desconocida** (se guarda en la cola)
+ 
+```json
+{ "palabra": "nervioso", "sentimiento": "pendiente", "fecha": "2026-12-14T20:14:28" }
+```
+ 
 **Errores**
-
+ 
 | Código | Cuándo ocurre |
 |---|---|
 | 422 | El cuerpo no cumple las restricciones (por ejemplo, `palabra` vacía o de más de 30 caracteres) |
-
+ 
 ## GET /listapalabras
-
-Devuelve los registros guardados, en el orden en que se escribieron.
-
+ 
+Devuelve los registros del **historial**, en el orden en que se escribieron. No incluye la cola de pendientes.
+ 
 **Parámetros de consulta**
-
+ 
 | Parámetro | Tipo | Obligatorio | Descripción |
 |---|---|---|---|
 | `dia` | texto `AAAA-MM-DD` | No | Devuelve solo los registros de ese día |
-
+ 
 **Respuesta 200**
-
+ 
 ```json
 [
   { "palabra": "alegre", "sentimiento": "positivo", "fecha": "2026-11-08T11:59:04" },
-  { "palabra": "futbol", "sentimiento": "pendiente", "fecha": "2026-11-08T12:47:48" }
+  { "palabra": "cansado", "sentimiento": "negativo", "fecha": "2026-11-08T12:47:48" }
 ]
 ```
-
+ 
 Si el fichero no existe todavía, devuelve una lista vacía (`[]`).
-
+ 
 ## GET /conteo
-
-Agrupa los registros por pareja (`palabra`, `sentimiento`) y ordena el resultado de más a menos repetida.
-
+ 
+Agrupa los registros del historial por pareja (`palabra`, `sentimiento`) y ordena el resultado de más a menos repetida. Es la ruta que usa la página **Nube**.
+ 
 **Parámetros de consulta**
-
+ 
 | Parámetro | Tipo | Obligatorio | Descripción |
 |---|---|---|---|
 | `dia` | texto `AAAA-MM-DD` | No | Cuenta solo los registros de ese día |
-
+ 
 **Respuesta 200**
-
+ 
 | Campo | Tipo | Descripción |
 |---|---|---|
 | `palabra` | texto | La palabra |
 | `sentimiento` | texto | Su sentimiento |
 | `cantidad` | entero | Cuántas veces se ha registrado esa pareja |
 | `fecha` | texto | Fecha del último registro de esa pareja |
-
+ 
 ```json
 [
   { "palabra": "motivado", "sentimiento": "positivo", "cantidad": 8, "fecha": "2026-11-23T09:26:21" },
   { "palabra": "tranquilo", "sentimiento": "positivo", "cantidad": 3, "fecha": "2026-11-23T09:30:35" }
 ]
 ```
-
+ 
 ## GET /salud
-
-Comprueba que la API responde y cuenta los registros guardados. El cuestionario la consulta antes de mostrar el formulario.
-
+ 
+Comprueba que la API responde y cuenta los registros del historial (no cuenta la cola). El cuestionario la consulta antes de mostrar el formulario.
+ 
 **Respuesta 200**
-
+ 
 ```json
 { "estado": "ok", "total_registros": 18 }
 ```
-
+ 
+## POST /pendientes/procesar
+ 
+Hace **una ronda** de análisis de la cola:
+ 
+1. Toma los registros con sentimiento `pendiente` (ignora los `no_emocion`).
+2. Saca las palabras distintas, en orden de llegada, hasta un máximo de **15** (límite por minuto de la cuota de Gemini). Si una palabra se repite, se llama a la IA una sola vez.
+3. Según la respuesta de la IA:
+   - `positivo` / `neutro` / `negativo` → todos los registros de esa palabra pasan al historial con su fecha original y salen de la cola.
+   - `no_emocion` → se quedan en la cola marcados como `no_emocion`.
+   - Error de la IA → la ronda se detiene y lo que falte se queda `pendiente` para la siguiente.
+ 
+No recibe cuerpo ni parámetros.
+ 
+**Respuesta 200**
+ 
+| Campo | Tipo | Descripción |
+|---|---|---|
+| `analizadas` | entero | Palabras distintas que la IA llegó a responder |
+| `movidas` | entero | Registros que pasaron de la cola al historial |
+| `revision_manual` | entero | Registros que quedaron como `no_emocion` |
+ 
+```json
+{ "analizadas": 3, "movidas": 2, "revision_manual": 1 }
+```
+ 
+Si no hay nada pendiente, devuelve `{ "analizadas": 0, "movidas": 0, "revision_manual": 0 }`.
+ 
 ## Emociones conocidas
-
-Estas palabras se clasifican al instante. Cualquier otra se guarda como `pendiente`.
-
+ 
+Estas palabras se clasifican al instante en `POST /palabras`. Cualquier otra va a la cola de pendientes.
+ 
 | Sentimiento | Palabras |
 |---|---|
 | `positivo` | alegre, tranquilo, motivado, orgulloso |
 | `neutro` | indiferente, chill |
 | `negativo` | agobiado, triste, cansado, enfadado |
-
+ 
 La comparación ignora mayúsculas, espacios sobrantes y tildes (la `ñ` se respeta). Por ejemplo, `" Tranquilo "` se reconoce como `tranquilo`.
+ 

@@ -6,17 +6,19 @@ Está pensada para que un grupo detecte a tiempo cuándo conviene parar y hablar
 
 ```text
 Alumno escribe "motivado" ──► Vibra la clasifica (positivo) ──► aparece en la nube de la clase
+Alumno escribe "nervioso" ──► cola de pendientes ──► la IA (Gemini) la clasifica ──► aparece en la nube
 ```
 
 ## Índice
 
 - [Funcionalidades](#funcionalidades)
 - [Tecnologías](#tecnologías)
-- [Inicio rápido](#inicio-rápido)
+- [Requisitos](#requisitos)
+- [Instalación y ejecución](#instalación-y-ejecución)
+- [Problemas frecuentes](#problemas-frecuentes)
 - [Uso](#uso)
 - [Estructura del proyecto](#estructura-del-proyecto)
 - [Documentación adicional](#documentación-adicional)
-- [Solución de problemas](#solución-de-problemas)
 - [Privacidad](#privacidad)
 - [Hoja de ruta](#hoja-de-ruta)
 - [Autoría](#autoría)
@@ -24,7 +26,8 @@ Alumno escribe "motivado" ──► Vibra la clasifica (positivo) ──► apar
 ## Funcionalidades
 
 - **Cuestionario anónimo:** elige una de las 10 emociones predefinidas o escribe tu propia palabra.
-- **Clasificación automática:** las emociones conocidas se clasifican al instante; las desconocidas se guardan como `pendiente`.
+- **Registro y análisis separados:** las emociones conocidas se clasifican al instante con un diccionario; las desconocidas se guardan en una cola de `pendiente` y el alumno no tiene que esperar a la IA.
+- **Clasificación con IA:** Gemini analiza las palabras pendientes (como máximo 15 por ronda, una sola llamada por palabra aunque se repita). Lo que no es una emoción queda como `no_emocion` para que lo revise una persona.
 - **Nube de palabras:** cuanto más se repite una palabra, más grande se dibuja. El color indica el sentimiento: verde (positivo), gris (neutro) y rojo (negativo).
 - **API documentada:** FastAPI genera una documentación interactiva en `/docs`.
 - **Aviso si el servicio falla:** si el backend no responde, el alumno ve un mensaje claro en lugar de un error técnico.
@@ -34,13 +37,12 @@ Alumno escribe "motivado" ──► Vibra la clasifica (positivo) ──► apar
 | Capa | Tecnología | Para qué se usa |
 |---|---|---|
 | Backend | [FastAPI](https://fastapi.tiangolo.com/) + Uvicorn | API REST y servidor |
-| Backend | [Pydantic](https://docs.pydantic.dev/) | Validación de los datos de entrada |
+| Backend | [Pydantic](https://docs.pydantic.dev/) | Validación de los datos de entrada y salida (`schemas/`) |
+| Backend | [google-genai](https://ai.google.dev/) (modelo `gemini-3.1-flash-lite`) | Clasificar las palabras que no están en el diccionario |
 | Frontend | [Streamlit](https://streamlit.io/) | Interfaz web (navegación con `st.navigation`) |
 | Frontend | [wordcloud](https://github.com/amueller/word_cloud) + matplotlib + numpy | Generación de la nube |
-| Frontend | requests + python-dotenv | Llamadas a la API y lectura de `.env` |
-| Datos | Fichero JSON Lines | Persistencia sencilla, sin base de datos |
-
-### Instalación y arranque
+| Ambos | requests + python-dotenv | Llamadas a la API y lectura de `.env` |
+| Datos | Ficheros JSON Lines | Persistencia sencilla, sin base de datos |
 
 ## Requisitos
 
@@ -48,6 +50,7 @@ Alumno escribe "motivado" ──► Vibra la clasifica (positivo) ──► apar
 - Git
 - Windows (PowerShell) o macOS (Terminal, zsh)
 - Una versión reciente de Streamlit (el código usa `st.navigation` y `st.pills`)
+- Una **clave de la API de Gemini** (se consigue gratis en Google AI Studio). Es obligatoria: el backend crea el cliente de Gemini al arrancar y sin clave no se inicia.
 
 ## Instalación y ejecución
 
@@ -57,11 +60,36 @@ Necesitas **dos terminales**, una para el backend y otra para el frontend. Los c
 |---|---|---|
 | Crear el entorno virtual | `python -m venv venv` | `python3.13 -m venv venv` |
 | Activarlo | `.\venv\Scripts\Activate.ps1` | `source venv/bin/activate` |
-| Copiar la plantilla de configuración | `copy .env.example .env` | `cp .env.example .env` |
+| Copiar la plantilla de configuración | `copy example.env .env` | `cp example.env .env` |
 
 > Una vez activado el entorno (verás `(venv)` al inicio de la línea), `python` apunta siempre al Python del entorno en ambos sistemas.
 
-### 1. Backend
+### 1. Configuración (`.env`)
+
+En la **raíz del proyecto** (la carpeta `Vibra/`), copia la plantilla:
+
+```bash
+cp example.env .env        # macOS
+copy example.env .env      # Windows
+```
+
+Abre `.env` y rellena los valores:
+
+```text
+GEMINI_API_KEY=tu_clave_de_gemini
+API_URL=http://127.0.0.1:8000
+```
+
+| Variable | La usa | Para qué |
+|---|---|---|
+| `GEMINI_API_KEY` | backend | Autenticarse en la API de Gemini |
+| `API_URL` | frontend | Dirección del backend |
+
+Un único `.env` en la raíz sirve para los dos: `load_dotenv()` busca el fichero subiendo de carpeta en carpeta desde el código que lo llama.
+
+> ⚠️ El archivo `.env` **nunca se sube a Git** (está en `.gitignore`). Lo que se comparte es `example.env`, que solo lista los nombres de las variables, sin valores reales. Por eso hay que crearlo en cada ordenador nuevo.
+
+### 2. Backend
 
 **Windows**
 
@@ -85,7 +113,7 @@ python -m uvicorn main:app --reload --port 8000
 
 La API queda disponible en http://127.0.0.1:8000 y su documentación interactiva en http://127.0.0.1:8000/docs.
 
-### 2. Frontend
+### 3. Frontend
 
 **Windows**
 
@@ -94,7 +122,7 @@ cd frontend
 python -m venv venv
 .\venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
-copy .env.example .env
+python -m streamlit run app.py
 ```
 
 **macOS**
@@ -104,26 +132,12 @@ cd frontend
 python3.13 -m venv venv
 source venv/bin/activate
 python -m pip install -r requirements.txt
-cp .env.example .env
-```
-
-Abre `.env` y escribe la dirección de tu API. En local:
-
-```text
-API_URL=http://127.0.0.1:8000
-```
-
-Y arranca la interfaz (igual en ambos sistemas):
-
-```bash
 python -m streamlit run app.py
 ```
 
 Se abre en http://localhost:8501.
 
-> ⚠️ El archivo `.env` **nunca se sube a Git** (está en `.gitignore`). Lo que se comparte es `.env.example`, que solo lista los nombres de las variables, sin valores. Por eso hay que crearlo en cada ordenador nuevo.
-
-### Problemas frecuentes
+## Problemas frecuentes
 
 | Problema | Sistema | Solución |
 |---|---|---|
@@ -138,6 +152,9 @@ Se abre en http://localhost:8501.
 | No veo el archivo `.env` en Finder | macOS | Los archivos que empiezan por punto están ocultos. Pulsa `Cmd + Shift + .` o ábrelo con `nano .env` |
 | El cuestionario dice que no ha podido cargar el formulario | Todos | Comprueba que el backend está arrancado, que `API_URL` en `.env` es correcta y que `http://127.0.0.1:8000/salud` responde |
 | `cannot import name 'load_dotenv'` | Todos | Está instalado el paquete equivocado. Desinstala `dotenv` e instala `python-dotenv` |
+| El backend no arranca y el error menciona la clave o `api_key` de Gemini | Todos | Falta `GEMINI_API_KEY` en `.env`, o el `.env` no está en la raíz del proyecto |
+| Una palabra enviada no aparece en la nube | Todos | Es una palabra desconocida y sigue en la cola: lanza `POST /pendientes/procesar` (ver [Uso](#uso)). Si quedó como `no_emocion`, necesita revisión manual |
+
 ## Uso
 
 ### Enviar una palabra
@@ -146,19 +163,51 @@ Se abre en http://localhost:8501.
 2. Elige una emoción de la lista **o** escribe otra palabra en el campo "Otra". Si escribes algo ahí, tiene prioridad sobre lo seleccionado.
 3. Pulsa **Enviar**.
 
+Si la palabra es una de las 10 conocidas, aparece en la nube al momento. Si no, entra en la cola de pendientes hasta que la IA la analice.
+
 ### Ver la nube de la clase
 
 1. Entra en **Nube**.
 2. Consulta el resultado. Si hay menos de 5 respuestas, la página lo avisa: la nube mejora cuando hay más.
 
+### Analizar las palabras pendientes con la IA
+
+De momento el análisis se lanza a mano llamando a esta ruta (el temporizador automático de cada minuto está en la hoja de ruta). Cada llamada procesa como máximo 15 palabras distintas.
+
+**Windows (PowerShell)**
+
+```powershell
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/pendientes/procesar
+```
+
+**macOS (Terminal)**
+
+```bash
+curl -X POST http://127.0.0.1:8000/pendientes/procesar
+```
+
+Respuesta:
+
+```json
+{ "analizadas": 3, "movidas": 2, "revision_manual": 1 }
+```
+
 ### Probar la API directamente
 
-Si quieres enviar una palabra sin usar la interfaz, ejecuta en PowerShell:
+**Windows (PowerShell)**
 
 ```powershell
 Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/palabras `
   -ContentType "application/json" `
   -Body '{"palabra": "motivado"}'
+```
+
+**macOS (Terminal)**
+
+```bash
+curl -X POST http://127.0.0.1:8000/palabras \
+  -H "Content-Type: application/json" \
+  -d '{"palabra": "motivado"}'
 ```
 
 Respuesta:
@@ -175,18 +224,25 @@ También puedes probar todas las rutas desde <http://127.0.0.1:8000/docs>.
 Vibra/
 ├── backend/
 │   ├── main.py                          # Rutas de la API
+│   ├── schemas/
+│   │   └── palabra_schema.py            # Modelos Pydantic (Entrada, EntradaGuardada, ConteoPalabra)
 │   ├── database/
-│   │   ├── palabras.jsonl               # Respuestas guardadas (se genera solo)
-│   │   └── repository/palabras_repository.py   # Único acceso al fichero
+│   │   ├── palabras.jsonl               # Historial: palabras ya clasificadas (se genera solo)
+│   │   ├── pendientes.jsonl             # Cola: palabras que esperan a la IA o a una persona
+│   │   └── repository/palabras_repository.py   # Único acceso a los ficheros (con candado)
 │   └── utils/
-│       ├── analizador.py                # Clasifica cada palabra
+│       ├── normalizador.py              # Minúsculas, sin espacios ni tildes (respeta la ñ)
+│       ├── analizador.py                # Clasifica con el diccionario de 10 emociones
+│       ├── clasificador_ia.py           # Llamada a Gemini
+│       ├── gestor_pendientes.py         # Procesa la cola de pendientes con la IA
 │       └── conteo_palabras.py           # Cuenta palabras por sentimiento
 ├── frontend/
 │   ├── app.py                           # Navegación entre páginas
 │   ├── views/                           # inicio.py, registro.py, nube.py
 │   └── utils/                           # grafico_nube.py, lista_emociones.py
-├── docs/                                # Documentación detallada
-├── .env.example
+├── arquitectura.md                      # Cómo encajan las piezas y por qué
+├── referencia-api.md                    # Rutas, parámetros y respuestas
+├── example.env                          # Plantilla de variables de entorno
 └── README.md
 ```
 
@@ -194,12 +250,14 @@ Cada módulo (`backend/` y `frontend/`) tiene su propio entorno virtual `venv/` 
 
 ## Documentación adicional
 
-- [Referencia de la API](docs/referencia-api.md): rutas, parámetros, respuestas y errores.
-- [Arquitectura y decisiones de diseño](docs/arquitectura.md): cómo se conectan las piezas y por qué se hicieron así.
+- [Referencia de la API](referencia-api.md): rutas, parámetros, respuestas y errores.
+- [Arquitectura y decisiones de diseño](arquitectura.md): cómo se conectan las piezas y por qué se hicieron así.
 
 ## Privacidad
 
 Las palabras son anónimas: la aplicación **no guarda quién las escribe**. Solo se almacenan la palabra, su sentimiento y la fecha.
+
+Para clasificar las palabras desconocidas se envía **solo la palabra** a la API de Gemini (Google), sin fecha ni ningún dato del alumno.
 
 ## Hoja de ruta
 
@@ -209,7 +267,13 @@ Las palabras son anónimas: la aplicación **no guarda quién las escribe**. Sol
 - [x] Persistencia en JSON Lines con capa de repositorio
 - [x] Clasificación con diccionario de emociones conocidas
 - [x] Nube de palabras coloreada por sentimiento
-- [ ] Clasificar con IA las palabras `pendiente`
+- [x] Separar registro y análisis: cola de pendientes
+- [x] Clasificar con IA (Gemini) las palabras pendientes, máximo 15 por ronda
+- [ ] Temporizador que procese la cola automáticamente cada minuto
+- [ ] Clasificar los errores de Gemini (esperar, avisar o parar según el tipo)
+- [ ] Panel de administrador para revisar las palabras `no_emocion` y reintentar o asignar el sentimiento a mano
+- [ ] Selector General / Hoy / Otro día en la página Nube
+- [ ] Caché de los días pasados en el frontend, con número de versión del backend
 - [ ] Guardar la respuesta en local si la API no está disponible y reenviarla después
 - [ ] Despliegue público
 
