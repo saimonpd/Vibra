@@ -2,21 +2,49 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path    
+import asyncio
+from contextlib import asynccontextmanager
 from database.repository.palabras_repository import RepositorioPalabras
 from utils.analizador import clasificar
 from utils.conteo_palabras import ConteoPalabra, conteo_palabras
-from utils.normalizador import normalizar
 from schemas.palabra_schema import Entrada, EntradaGuardada
 from utils.gestor_pendientes import procesar_pendientes
 
+FICHERO_PALABRAS = Path(__file__).parent / "database" / "palabras.jsonl"
+FICHERO_PENDIENTES = Path(__file__).parent / "database" / "pendientes.jsonl"
+
+repo = RepositorioPalabras(FICHERO_PALABRAS)
+repo_pendientes = RepositorioPalabras(FICHERO_PENDIENTES)
+
+INTERVALO_SEGUNDOS = 60
+
+async def bucle_pendientes():
+    """Cada INTERVALOS_SEGUNDOS (recomendado 60) se hace una revision de pendientes en pendientes.json y se analizan faltantes."""
+    while True:
+        try:
+            resultado = await asyncio.to_thread(procesar_pendientes, repo, repo_pendientes)
+            if resultado["analizadas"] > 0:
+                print(f"[timer] {resultado}")
+        except Exception as error:
+            print(f"[timer] Error procesando pendientes: {error}")
+
+        await asyncio.sleep(INTERVALO_SEGUNDOS)
+
+@asynccontextmanager
+async def lifespan(app:FastAPI):
+    tarea = asyncio.create_task(bucle_pendientes())
+    print(["[timer] Procesamiento de pendientes activato"])
+    yield
+    tarea.cancel()
 
 app = FastAPI(
     title="Vibra API",
     description="Backend de la app de Vibra",
     version="1.0.0",
     docs_url="/docs",
-    redoc_url="/redoc"
+    redoc_url="/redoc",
+    lifespan=lifespan,
 )
 
 # CORS es un mecanismo de seguridad de los navegadores que bloquea peticiones HTTP cuando el frontend intenta conectarse al
@@ -28,11 +56,7 @@ app.add_middleware( # añade un middleware a mi web: capa intermedia que interce
     allow_headers=["*"], # controla que cabeceras HTTP custom pueden enviarme (Authorization, Content-Type...)
 )
 
-FICHERO_PALABRAS = Path(__file__).parent / "database" / "palabras.jsonl"
-FICHERO_PENDIENTES = Path(__file__).parent / "database" / "pendientes.jsonl"
 
-repo = RepositorioPalabras(FICHERO_PALABRAS)
-repo_pendientes = RepositorioPalabras(FICHERO_PENDIENTES)
 
 @app.post("/palabras", response_model=EntradaGuardada)
 def anadir_palabra(entrada: Entrada):
