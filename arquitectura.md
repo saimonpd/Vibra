@@ -6,6 +6,7 @@ Documento de **explicación**: cuenta cómo encajan las piezas y por qué se tom
 
 ```text
 Navegador ──► Streamlit (frontend, :8501) ──HTTP/JSON──► FastAPI (backend, :8000)
+                                                              │   + temporizador (cada 60 s)
                                                               │
                                    ┌──────────────────────────┼──────────────────────────┐
                                    ▼                          ▼                          ▼
@@ -23,15 +24,15 @@ Navegador ──► Streamlit (frontend, :8501) ──HTTP/JSON──► FastAPI
 1. El alumno elige una emoción o escribe una palabra en `views/registro.py`.
 2. El frontend hace `POST /palabras` con `{"palabra": "..."}`.
 3. FastAPI valida el cuerpo con el modelo `Entrada` de `schemas/` (1 a 30 caracteres).
-4. `main.py` llama a `clasificar()`, que normaliza la palabra y la busca en el diccionario de 10 emociones.
+4. `main.py` llama a `clasificar()`, que normaliza la palabra **solo para compararla** y la busca en el diccionario de 10 emociones. La palabra se guarda tal como llegó (ver [Limitaciones conocidas](#limitaciones-conocidas)).
 5. `main.py` decide dónde se guarda:
    - Si es conocida → `repo.guardar()` añade una línea a `palabras.jsonl` (historial).
-   - Si no → `repo_pendientes.guardar()` la añade a `pendientes.jsonl` (cola) con sentimiento `pendiente`.
+   - Si no → `repo_pendientes.guardar()` la añade a `pendientes.jsonl` (cola) con sentimiento `pendiente`. Este valor se escribe fijo en `main.py`, no se copia de lo que devuelva `clasificar()`: así ningún valor inesperado (como `null`) puede dejar un registro atascado en la cola.
 6. La API responde al momento con el registro guardado. El alumno **nunca espera a la IA**.
 
 ## Qué pasa con las palabras pendientes
 
-1. Alguien llama a `POST /pendientes/procesar` (de momento a mano; el objetivo es un temporizador cada minuto).
+1. El temporizador del backend llama a `procesar_pendientes()` cada 60 segundos. También se puede forzar una ronda con `POST /pendientes/procesar`.
 2. `procesar_pendientes()` lee la cola y se queda con los registros `pendiente`.
 3. Saca hasta 15 palabras distintas y pregunta a Gemini por cada una con `clasificador_IA()`.
 4. Las clasificadas se **guardan primero en el historial** (con su fecha original) y **después se quitan de la cola** con `repo_pendientes.modificar()`.
@@ -80,6 +81,28 @@ Antes, `POST /palabras` llamaba a la IA en el momento. Se separó en dos pasos p
 - **Se respeta la cuota:** Gemini permite 15 peticiones por minuto y 500 al día. Procesar la cola por rondas de 15 evita pasarse aunque toda la clase envíe a la vez.
 - **Ninguna palabra se pierde:** si la IA falla, la palabra sigue en la cola y se reintenta en la siguiente ronda.
 
+### Temporizador con `lifespan`
+
+FastAPI ejecuta la función `lifespan` de `main.py` al arrancar y al apagarse. Al arrancar lanza `bucle_pendientes()` como tarea de fondo con `asyncio.create_task`, y al apagarse la cancela.
+
+```text
+uvicorn arranca ──► lifespan: create_task(bucle_pendientes)
+                          │
+                        yield  → la API atiende peticiones con normalidad
+                          │
+Ctrl+C          ──► lifespan: tarea.cancel()
+```
+
+El bucle tiene tres detalles importantes:
+
+- **`asyncio.sleep(60)` y no `time.sleep(60)`:** `time.sleep` congelaría la API entera durante un minuto. `asyncio.sleep` deja que la API siga atendiendo peticiones mientras espera.
+- **`asyncio.to_thread(procesar_pendientes, ...)`:** `procesar_pendientes` es código normal (no `async`) y espera la respuesta de Gemini. Ejecutarlo en otro hilo evita bloquear la API durante esa espera.
+- **`try/except` dentro del `while`:** sin él, un solo error inesperado mataría el bucle para siempre y la cola dejaría de procesarse sin que nadie se enterase.
+
+Solo se imprime en la terminal cuando la ronda analiza algo: el bucle se ejecuta 1.440 veces al día y, si imprimiera siempre, los mensajes útiles se perderían. Revisar la cola cuando está vacía no gasta cuota de Gemini, porque `procesar_pendientes()` sale antes de llamar a la IA.
+
+Con una ronda de 15 palabras como máximo cada minuto, el temporizador respeta solo el límite de 15 peticiones por minuto de Gemini.
+
 ### Una llamada por palabra distinta
 
 Si `futbol` aparece tres veces en la cola, se pregunta a la IA una sola vez y el resultado se aplica a los tres registros. Ahorra cuota y garantiza que la misma palabra no reciba sentimientos distintos en la misma ronda.
@@ -114,8 +137,9 @@ La llamada a Gemini se hace desde FastAPI y la clave se lee de `.env`, que no se
 
 ## Limitaciones conocidas
 
-- **Análisis manual:** la cola solo se procesa cuando alguien llama a `POST /pendientes/procesar`. Falta el temporizador automático.
-- **Errores de la IA sin clasificar:** cualquier error de Gemini detiene la ronda igual. Está previsto distinguir entre esperar (cuota), avisar (fallo del servicio) y parar todo (clave o modelo incorrectos).
+- **Errores de la IA sin clasificar:** cualquier error de Gemini detiene la ronda igual y se reintenta al minuto siguiente. Si el problema es de configuración (clave o modelo incorrectos), el temporizador lo reintentará cada minuto sin éxito, y el aviso solo aparece en la terminal. Está previsto distinguir entre esperar (cuota o servicio caído), parar (clave o modelo incorrectos) y mandar a revisión (respuesta rara de una palabra concreta).
+- **Respuesta de la IA sin validar:** si Gemini responde algo distinto de `positivo`, `neutro`, `negativo` o `no_emocion` (por ejemplo, `"Positivo."`), la palabra se queda como `pendiente` y se vuelve a preguntar en cada ronda, gastando cuota.
+- **Palabras sin normalizar al guardar:** `POST /palabras` guarda la palabra tal como llega. Los botones envían `Agobiado` y si alguien escribe `agobiado`, la nube las cuenta como dos palabras distintas.
 - **Revisión de `no_emocion`:** de momento solo se puede hacer editando `pendientes.jsonl` a mano. Está previsto un panel de administrador.
 - **Clave obligatoria al arrancar:** el cliente de Gemini se crea al importar `clasificador_ia.py`, así que sin `GEMINI_API_KEY` el backend no arranca, aunque nadie llame a la IA.
 - **Persistencia en producción:** un fichero local no sobrevive en plataformas *serverless* (como Vercel) y puede perderse en planes gratuitos que reinician el servicio. Antes del despliegue público hay que elegir un alojamiento con disco persistente o cambiar a una base de datos.

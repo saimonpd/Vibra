@@ -27,7 +27,7 @@ Alumno escribe "nervioso" ──► cola de pendientes ──► la IA (Gemini) 
 
 - **Cuestionario anónimo:** elige una de las 10 emociones predefinidas o escribe tu propia palabra.
 - **Registro y análisis separados:** las emociones conocidas se clasifican al instante con un diccionario; las desconocidas se guardan en una cola de `pendiente` y el alumno no tiene que esperar a la IA.
-- **Clasificación con IA:** Gemini analiza las palabras pendientes (como máximo 15 por ronda, una sola llamada por palabra aunque se repita). Lo que no es una emoción queda como `no_emocion` para que lo revise una persona.
+- **Clasificación automática con IA:** un temporizador del backend revisa la cola cada minuto y Gemini analiza las palabras pendientes (como máximo 15 por ronda, una sola llamada por palabra aunque se repita). Lo que no es una emoción queda como `no_emocion` para que lo revise una persona.
 - **Nube de palabras:** cuanto más se repite una palabra, más grande se dibuja. El color indica el sentimiento: verde (positivo), gris (neutro) y rojo (negativo).
 - **API documentada:** FastAPI genera una documentación interactiva en `/docs`.
 - **Aviso si el servicio falla:** si el backend no responde, el alumno ve un mensaje claro en lugar de un error técnico.
@@ -153,7 +153,8 @@ Se abre en http://localhost:8501.
 | El cuestionario dice que no ha podido cargar el formulario | Todos | Comprueba que el backend está arrancado, que `API_URL` en `.env` es correcta y que `http://127.0.0.1:8000/salud` responde |
 | `cannot import name 'load_dotenv'` | Todos | Está instalado el paquete equivocado. Desinstala `dotenv` e instala `python-dotenv` |
 | El backend no arranca y el error menciona la clave o `api_key` de Gemini | Todos | Falta `GEMINI_API_KEY` en `.env`, o el `.env` no está en la raíz del proyecto |
-| Una palabra enviada no aparece en la nube | Todos | Es una palabra desconocida y sigue en la cola: lanza `POST /pendientes/procesar` (ver [Uso](#uso)). Si quedó como `no_emocion`, necesita revisión manual |
+| Una palabra enviada no aparece en la nube | Todos | Es una palabra desconocida y está en la cola: el temporizador la analiza en menos de un minuto (o fuérzalo con `POST /pendientes/procesar`, ver [Uso](#uso)). Si quedó como `no_emocion`, necesita revisión manual |
+| Las palabras se quedan en `pendiente` y nunca se analizan | Todos | Mira la terminal del backend: los mensajes `[pendientes]` o `[timer]` muestran el error de Gemini (clave incorrecta, cuota agotada, sin conexión...) |
 
 ## Uso
 
@@ -163,7 +164,7 @@ Se abre en http://localhost:8501.
 2. Elige una emoción de la lista **o** escribe otra palabra en el campo "Otra". Si escribes algo ahí, tiene prioridad sobre lo seleccionado.
 3. Pulsa **Enviar**.
 
-Si la palabra es una de las 10 conocidas, aparece en la nube al momento. Si no, entra en la cola de pendientes hasta que la IA la analice.
+Si la palabra es una de las 10 conocidas, aparece en la nube al momento. Si no, entra en la cola de pendientes y aparece cuando la IA la analiza (normalmente en menos de un minuto).
 
 ### Ver la nube de la clase
 
@@ -172,7 +173,13 @@ Si la palabra es una de las 10 conocidas, aparece en la nube al momento. Si no, 
 
 ### Analizar las palabras pendientes con la IA
 
-De momento el análisis se lanza a mano llamando a esta ruta (el temporizador automático de cada minuto está en la hoja de ruta). Cada llamada procesa como máximo 15 palabras distintas.
+No hace falta hacer nada: al arrancar el backend se activa un temporizador (en la terminal verás `[timer] Procesamiento de pendientes activado`) que cada 60 segundos procesa la cola. Cuando analiza algo, lo muestra en la terminal:
+
+```text
+[timer] {'analizadas': 3, 'movidas': 2, 'revision_manual': 1}
+```
+
+Si quieres forzar una ronda sin esperar al minuto (por ejemplo, para hacer pruebas), llama a esta ruta. Cada llamada procesa como máximo 15 palabras distintas.
 
 **Windows (PowerShell)**
 
@@ -223,7 +230,7 @@ También puedes probar todas las rutas desde <http://127.0.0.1:8000/docs>.
 ```text
 Vibra/
 ├── backend/
-│   ├── main.py                          # Rutas de la API
+│   ├── main.py                          # Rutas de la API y temporizador de la cola (lifespan)
 │   ├── schemas/
 │   │   └── palabra_schema.py            # Modelos Pydantic (Entrada, EntradaGuardada, ConteoPalabra)
 │   ├── database/
@@ -269,11 +276,9 @@ Para clasificar las palabras desconocidas se envía **solo la palabra** a la API
 - [x] Nube de palabras coloreada por sentimiento
 - [x] Separar registro y análisis: cola de pendientes
 - [x] Clasificar con IA (Gemini) las palabras pendientes, máximo 15 por ronda
-- [ ] Temporizador que procese la cola automáticamente cada minuto
-- [ ] Clasificar los errores de Gemini (esperar, avisar o parar según el tipo)
+- [x] Temporizador que procese la cola automáticamente cada minuto
 - [ ] Panel de administrador para revisar las palabras `no_emocion` y reintentar o asignar el sentimiento a mano
 - [ ] Selector General / Hoy / Otro día en la página Nube
-- [ ] Caché de los días pasados en el frontend, con número de versión del backend
 - [ ] Guardar la respuesta en local si la API no está disponible y reenviarla después
 - [ ] Despliegue público
 

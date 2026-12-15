@@ -14,7 +14,7 @@ Documento de **consulta**: describe qué hace cada ruta, sin explicar por qué s
 | GET | `/listapalabras` | Lista los registros del historial |
 | GET | `/conteo` | Cuenta las repeticiones por palabra y sentimiento |
 | GET | `/salud` | Comprueba que la API está viva |
-| POST | `/pendientes/procesar` | Analiza con la IA una ronda de palabras pendientes |
+| POST | `/pendientes/procesar` | Fuerza una ronda de análisis de la cola (el temporizador ya lo hace cada minuto) |
  
 ## Modelo de datos
  
@@ -22,7 +22,7 @@ Cada registro tiene tres campos, tanto en el historial como en la cola:
  
 | Campo | Tipo | Descripción |
 |---|---|---|
-| `palabra` | texto | Palabra tal como la envió el cliente |
+| `palabra` | texto | Palabra tal como la envió el cliente (sin normalizar: `Agobiado` y `agobiado` se guardan distintas) |
 | `sentimiento` | texto | Ver la tabla siguiente |
 | `fecha` | texto (ISO 8601) | Fecha y hora del envío, sin zona horaria. La pone siempre el servidor y se conserva al pasar de la cola al historial |
  
@@ -127,7 +127,9 @@ Comprueba que la API responde y cuenta los registros del historial (no cuenta la
  
 ## POST /pendientes/procesar
  
-Hace **una ronda** de análisis de la cola:
+Hace **una ronda** de análisis de la cola. No hace falta llamarla en el uso normal: el backend ejecuta esta misma ronda automáticamente cada 60 segundos. Sirve para forzarla en pruebas sin esperar al minuto.
+ 
+Pasos de la ronda:
  
 1. Toma los registros con sentimiento `pendiente` (ignora los `no_emocion`).
 2. Saca las palabras distintas, en orden de llegada, hasta un máximo de **15** (límite por minuto de la cuota de Gemini). Si una palabra se repite, se llama a la IA una sola vez.
@@ -135,6 +137,7 @@ Hace **una ronda** de análisis de la cola:
    - `positivo` / `neutro` / `negativo` → todos los registros de esa palabra pasan al historial con su fecha original y salen de la cola.
    - `no_emocion` → se quedan en la cola marcados como `no_emocion`.
    - Error de la IA → la ronda se detiene y lo que falte se queda `pendiente` para la siguiente.
+   - Cualquier otra respuesta → el registro se queda `pendiente` y se vuelve a preguntar en la siguiente ronda.
  
 No recibe cuerpo ni parámetros.
  
