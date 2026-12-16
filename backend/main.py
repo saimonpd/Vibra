@@ -1,8 +1,11 @@
-from fastapi import FastAPI
+from fastapi import APIRouter, Depends, FastAPI, HTTPException  
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from datetime import datetime
-from pathlib import Path    
+from pathlib import Path
+from schemas.palabra_schema import Entrada, EntradaGuardada, PalabraRevision, ClasificacionManual
+from utils.autenticacion import comprobar_admin
+from utils.revision import listar_revision, eliminar, clasificar_manual
 import asyncio
 from contextlib import asynccontextmanager
 from database.repository.palabras_repository import RepositorioPalabras
@@ -10,6 +13,8 @@ from utils.analizador import clasificar
 from utils.conteo_palabras import ConteoPalabra, conteo_palabras
 from schemas.palabra_schema import Entrada, EntradaGuardada
 from utils.gestor_pendientes import procesar_pendientes
+
+admin = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(comprobar_admin)])
 
 FICHERO_PALABRAS = Path(__file__).parent / "database" / "palabras.jsonl"
 FICHERO_PENDIENTES = Path(__file__).parent / "database" / "pendientes.jsonl"
@@ -56,6 +61,8 @@ app.add_middleware( # añade un middleware a mi web: capa intermedia que interce
     allow_headers=["*"], # controla que cabeceras HTTP custom pueden enviarme (Authorization, Content-Type...)
 )
 
+# ------RUTAS ABIERTAS------
+
 @app.post("/palabras", response_model=EntradaGuardada)
 def anadir_palabra(entrada: Entrada):
     """Recibe una palabra, calcula su sentimiento y la guarda."""
@@ -74,11 +81,6 @@ def anadir_palabra(entrada: Entrada):
                 fecha=datetime.now().isoformat(timespec="seconds"),
         )
 
-@app.get("/listapalabras", response_model=list[EntradaGuardada])
-def obtener_palabras(dia: str | None = None):
-    """Devuelve las palabras guardadas, opcionalmente de un día (AAAA-MM-DD)."""
-    return repo.obtener_por_dia(dia)
-
 @app.get("/conteo", response_model=list[ConteoPalabra])
 def conteo(dia: str | None = None):
     return conteo_palabras(repo, dia)
@@ -87,7 +89,37 @@ def conteo(dia: str | None = None):
 def salud():
     return {"estado": "ok", "total_registros": repo.contar_registros()}
 
-@app.post("/pendientes/procesar")
+# ------RUTAS CERRADAS------
+
+@admin.post("/pendientes/procesar")
 def procesar():
     """Procesa las palabras pendientes, devuelve: cuantos analizados y faltan por analizar (pendiente y no-emocion)"""
     return procesar_pendientes(repo, repo_pendientes)
+
+@admin.get("/listapalabras", response_model=list[EntradaGuardada])
+def obtener_palabras(dia: str | None = None):
+    """Devuelve las palabras guardadas, opcionalmente de un día (AAAA-MM-DD)."""
+    return repo.obtener_por_dia(dia)
+
+@admin.get("/revision", response_model=list[PalabraRevision])
+def obtener_revision():
+    """Devuelve las palabras que esperan revisión humana."""
+    return listar_revision(repo_pendientes)
+
+@admin.post("/revision/clasificar")
+def clasificar_revision(datos: ClasificacionManual):
+    """Pasa una palabra en revisión al historial con el sentimiento elegido."""
+    movidos = clasificar_manual(repo, repo_pendientes, datos.palabra, datos.sentimiento)
+    if movidos == 0:
+        raise HTTPException(status_code=404, detail="Esa palabra no está en revisión")
+    return {"movidos": movidos}
+
+@admin.post("/revision/eliminar")
+def eliminar_revision(datos: Entrada):
+    """Borra de la cola una palabra en revisión."""
+    eliminados = eliminar(repo_pendientes, datos.palabra)
+    if eliminados == 0:
+        raise HTTPException(status_code=404, detail="Esa palabra no está en revisión")
+    return {"eliminados": eliminados}
+
+app.include_router(admin) 

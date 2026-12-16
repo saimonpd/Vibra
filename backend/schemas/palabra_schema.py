@@ -1,4 +1,5 @@
 from pydantic import BaseModel, Field
+from typing import Literal
 
 class Entrada(BaseModel):
     palabra: str = Field(..., min_length=1, max_length=30)
@@ -19,3 +20,7 @@ class PalabraRevision(BaseModel):
     """Una palabra que espera revisión."""
     palabra: str
     cantidad: int
+
+class ClasificacionManual(Entrada):
+    """Lo que envía el panel: la palabra y el sentimiento elegido a mano."""
+    sentimiento: Literal["positivo", "neutro", "negativo"]
