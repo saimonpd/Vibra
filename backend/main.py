@@ -56,8 +56,6 @@ app.add_middleware( # añade un middleware a mi web: capa intermedia que interce
     allow_headers=["*"], # controla que cabeceras HTTP custom pueden enviarme (Authorization, Content-Type...)
 )
 
-
-
 @app.post("/palabras", response_model=EntradaGuardada)
 def anadir_palabra(entrada: Entrada):
     """Recibe una palabra, calcula su sentimiento y la guarda."""

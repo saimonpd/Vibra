@@ -14,3 +14,8 @@ class ConteoPalabra(BaseModel):
     sentimiento: str
     cantidad: int
     fecha: str  # fecha del último registro de esa palabra
+
+class PalabraRevision(BaseModel):
+    """Una palabra que espera revisión."""
+    palabra: str
+    cantidad: int
