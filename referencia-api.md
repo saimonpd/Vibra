@@ -4,17 +4,39 @@ Documento de **consulta**: describe qué hace cada ruta, sin explicar por qué s
  
 - **URL base en local:** `http://127.0.0.1:8000`
 - **Formato:** JSON
-- **Autenticación:** ninguna
+- **Autenticación:** las rutas `/admin/...` exigen la contraseña de administrador (ver [Autenticación](#autenticación)); el resto son públicas
  
 ## Resumen de rutas
  
 | Método | Ruta | Descripción |
 |---|---|---|
 | POST | `/palabras` | Registra una palabra: al historial si es conocida, a la cola de pendientes si no |
-| GET | `/listapalabras` | Lista los registros del historial |
 | GET | `/conteo` | Cuenta las repeticiones por palabra y sentimiento |
 | GET | `/salud` | Comprueba que la API está viva |
-| POST | `/pendientes/procesar` | Fuerza una ronda de análisis de la cola (el temporizador ya lo hace cada minuto) |
+| GET 🔒 | `/admin/listapalabras` | Lista los registros del historial |
+| POST 🔒 | `/admin/pendientes/procesar` | Fuerza una ronda de análisis de la cola (el temporizador ya lo hace cada minuto) |
+| GET 🔒 | `/admin/revision` | Lista las palabras `no_emocion` que esperan revisión |
+| POST 🔒 | `/admin/revision/clasificar` | Pasa una palabra en revisión al historial con el sentimiento elegido |
+| POST 🔒 | `/admin/revision/eliminar` | Borra de la cola una palabra en revisión |
+
+🔒 = requiere la contraseña de administrador.
+
+## Autenticación
+
+Las rutas `/admin/...` esperan la contraseña en la cabecera `X-Admin-Password`. Se compara con la variable `ADMIN_PASSWORD` del `.env`.
+
+```bash
+curl -H "X-Admin-Password: tu_contraseña" http://127.0.0.1:8000/admin/revision
+```
+
+En `/docs`, pulsa **Authorize** y escríbela una vez.
+
+Errores comunes a todas las rutas `/admin/...`:
+
+| Código | Cuándo ocurre |
+|---|---|
+| 401 | Falta la cabecera o la contraseña no es correcta |
+| 503 | `ADMIN_PASSWORD` no está configurada en el servidor |
  
 ## Modelo de datos
  
@@ -68,7 +90,7 @@ Registra una palabra. El cliente solo envía la palabra: el sentimiento y la fec
 |---|---|
 | 422 | El cuerpo no cumple las restricciones (por ejemplo, `palabra` vacía o de más de 30 caracteres) |
  
-## GET /listapalabras
+## GET /admin/listapalabras
  
 Devuelve los registros del **historial**, en el orden en que se escribieron. No incluye la cola de pendientes.
  
@@ -125,7 +147,7 @@ Comprueba que la API responde y cuenta los registros del historial (no cuenta la
 { "estado": "ok", "total_registros": 18 }
 ```
  
-## POST /pendientes/procesar
+## POST /admin/pendientes/procesar
  
 Hace **una ronda** de análisis de la cola. No hace falta llamarla en el uso normal: el backend ejecuta esta misma ronda automáticamente cada 60 segundos. Sirve para forzarla en pruebas sin esperar al minuto.
  
@@ -155,6 +177,81 @@ No recibe cuerpo ni parámetros.
  
 Si no hay nada pendiente, devuelve `{ "analizadas": 0, "movidas": 0, "revision_manual": 0 }`.
  
+## GET /admin/revision
+
+Devuelve las palabras de la cola marcadas como `no_emocion`, agrupadas y ordenadas de más a menos repetida. No incluye las `pendiente`. No recibe parámetros.
+
+**Respuesta 200**
+
+| Campo | Tipo | Descripción |
+|---|---|---|
+| `palabra` | texto | La palabra |
+| `cantidad` | entero | Cuántas veces está en la cola |
+
+```json
+[
+  { "palabra": "asdasdasd", "cantidad": 4 },
+  { "palabra": "teclado", "cantidad": 2 }
+]
+```
+
+Si no hay nada que revisar, devuelve una lista vacía (`[]`).
+
+## POST /admin/revision/clasificar
+
+Pasa al historial **todos** los registros `no_emocion` de esa palabra, con el sentimiento elegido y su fecha original, y los quita de la cola.
+
+**Cuerpo de la petición**
+
+| Campo | Tipo | Obligatorio | Restricciones |
+|---|---|---|---|
+| `palabra` | texto | Sí | Entre 1 y 30 caracteres, escrita igual que en la lista |
+| `sentimiento` | texto | Sí | `positivo`, `neutro` o `negativo` |
+
+```json
+{ "palabra": "teclado", "sentimiento": "neutro" }
+```
+
+**Respuesta 200:** cuántos registros se han movido.
+
+```json
+{ "movidos": 2 }
+```
+
+**Errores**
+
+| Código | Cuándo ocurre |
+|---|---|
+| 404 | Esa palabra no está en revisión |
+| 422 | El cuerpo no cumple las restricciones (por ejemplo, otro `sentimiento`) |
+
+## POST /admin/revision/eliminar
+
+Borra de la cola **todos** los registros `no_emocion` de esa palabra. No se puede deshacer.
+
+**Cuerpo de la petición**
+
+| Campo | Tipo | Obligatorio | Restricciones |
+|---|---|---|---|
+| `palabra` | texto | Sí | Entre 1 y 30 caracteres, escrita igual que en la lista |
+
+```json
+{ "palabra": "asdasdasd" }
+```
+
+**Respuesta 200:** cuántos registros se han borrado.
+
+```json
+{ "eliminados": 4 }
+```
+
+**Errores**
+
+| Código | Cuándo ocurre |
+|---|---|
+| 404 | Esa palabra no está en revisión |
+| 422 | El cuerpo no cumple las restricciones |
+
 ## Emociones conocidas
  
 Estas palabras se clasifican al instante en `POST /palabras`. Cualquier otra va a la cola de pendientes.

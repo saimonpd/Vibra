@@ -32,11 +32,20 @@ Navegador ──► Streamlit (frontend, :8501) ──HTTP/JSON──► FastAPI
 
 ## Qué pasa con las palabras pendientes
 
-1. El temporizador del backend llama a `procesar_pendientes()` cada 60 segundos. También se puede forzar una ronda con `POST /pendientes/procesar`.
+1. El temporizador del backend llama a `procesar_pendientes()` cada 60 segundos. También se puede forzar una ronda con `POST /admin/pendientes/procesar`.
 2. `procesar_pendientes()` lee la cola y se queda con los registros `pendiente`.
 3. Saca hasta 15 palabras distintas y pregunta a Gemini por cada una con `clasificador_IA()`.
 4. Las clasificadas se **guardan primero en el historial** (con su fecha original) y **después se quitan de la cola** con `repo_pendientes.modificar()`.
 5. Las que la IA marca como `no_emocion` se quedan en la cola esperando a una persona.
+
+## Qué pasa cuando el administrador revisa una palabra
+
+1. El administrador escribe la contraseña en `views/admin.py`. Streamlit la comprueba llamando a `GET /admin/revision`: si responde 200, la guarda en `st.session_state` y `app.py` muestra la página de revisión en el menú.
+2. `views/revision.py` pide la lista y la muestra con cuatro botones por palabra. Todas las llamadas pasan por `utils/api_admin.py`, que añade la contraseña en la cabecera `X-Admin-Password`.
+3. En el backend, `comprobar_admin()` valida la contraseña **antes** de que se ejecute cualquier ruta `/admin`.
+4. Según el botón:
+   - **Positivo / Neutro / Negativo** → `clasificar_manual()` copia los registros al historial con su fecha original y después los quita de la cola.
+   - **Eliminar** → `eliminar()` los borra de la cola, previa confirmación.
 
 Cuando alguien abre la página **Nube**, el recorrido es el inverso: `GET /conteo` agrupa los registros del historial y `generar_nube()` dibuja el resultado. Las palabras de la cola todavía no aparecen.
 
@@ -51,6 +60,8 @@ Cuando alguien abre la página **Nube**, el recorrido es el inverso: `GET /conte
 | Lógica | `analizador.py` | Clasificar con el diccionario | Llamar a la IA ni conocer HTTP |
 | Lógica | `clasificador_ia.py` | Hablar con Gemini y normalizar su respuesta | Conocer los ficheros |
 | Lógica | `gestor_pendientes.py` | Procesar la cola y mover registros al historial | Conocer HTTP |
+| Lógica | `revision.py` | Listar, clasificar y eliminar las palabras `no_emocion` | Conocer HTTP ni contraseñas |
+| Seguridad | `autenticacion.py` | Comprobar la contraseña de administrador | Conocer las palabras ni los ficheros |
 | Lógica | `conteo_palabras.py` | Agrupar y contar registros | Acceder al fichero (pide los datos al repositorio) |
 
 ## Decisiones de diseño
@@ -119,6 +130,25 @@ Si el programa se cae entre los dos pasos, lo peor que puede pasar es que una pa
 
 Si la IA dice que una palabra no es una emoción (`teclado`, `asdasdasd`), no se descarta ni se adivina un sentimiento: queda en la cola marcada como `no_emocion`. Puede ser una broma, una errata o una emoción que la IA no ha entendido, y eso lo tiene que decidir una persona.
 
+### La contraseña la comprueba el backend
+
+Ocultar la página de revisión en Streamlit no protege nada: cualquiera puede llamar a la API directamente. Por eso la comprobación está en FastAPI, como dependencia del router `admin`. Toda ruta que se añada a ese router queda protegida automáticamente.
+
+- **Cabecera y no URL:** las URL se guardan en el historial del navegador y en los registros del servidor.
+- **Cerrado por defecto:** si falta `ADMIN_PASSWORD`, las rutas responden 503 en lugar de quedar abiertas.
+- **`secrets.compare_digest` y no `==`:** evita que se pueda deducir la contraseña midiendo cuánto tarda la comparación.
+- **Una sola contraseña, sin usuarios:** es suficiente para un único administrador y no necesita base de datos.
+
+### La revisión actúa por palabra, no por registro
+
+Si `asdasdasd` está cuatro veces en la cola, se muestra una sola fila y la acción se aplica a los cuatro registros. Así no hacen falta identificadores. La lista no muestra fechas, porque la hora podría delatar quién escribió la palabra.
+
+La revisión solo toca registros `no_emocion`; los `pendiente` son del temporizador. Así no se pisan.
+
+### Sin botón de "reintentar con la IA"
+
+Los fallos de la IA dejan la palabra en `pendiente` y el temporizador ya los reintenta. Una `no_emocion` sí tuvo respuesta, y preguntar otra vez con el mismo modelo y el mismo prompt gastaría cuota para obtener, casi siempre, lo mismo.
+
 ### El servidor pone el sentimiento y la fecha
 
 El cliente solo envía la palabra. Así nadie puede falsear la hora ni elegir el sentimiento que quiere que se muestre. La fecha se conserva al pasar de la cola al historial, para que la palabra cuente en el día en que se escribió y no en el día en que se analizó.
@@ -140,7 +170,9 @@ La llamada a Gemini se hace desde FastAPI y la clave se lee de `.env`, que no se
 - **Errores de la IA sin clasificar:** cualquier error de Gemini detiene la ronda igual y se reintenta al minuto siguiente. Si el problema es de configuración (clave o modelo incorrectos), el temporizador lo reintentará cada minuto sin éxito, y el aviso solo aparece en la terminal. Está previsto distinguir entre esperar (cuota o servicio caído), parar (clave o modelo incorrectos) y mandar a revisión (respuesta rara de una palabra concreta).
 - **Respuesta de la IA sin validar:** si Gemini responde algo distinto de `positivo`, `neutro`, `negativo` o `no_emocion` (por ejemplo, `"Positivo."`), la palabra se queda como `pendiente` y se vuelve a preguntar en cada ronda, gastando cuota.
 - **Palabras sin normalizar al guardar:** `POST /palabras` guarda la palabra tal como llega. Los botones envían `Agobiado` y si alguien escribe `agobiado`, la nube las cuenta como dos palabras distintas.
-- **Revisión de `no_emocion`:** de momento solo se puede hacer editando `pendientes.jsonl` a mano. Está previsto un panel de administrador.
+- **Las clasificaciones manuales no se recuerdan:** si alguien vuelve a enviar una palabra ya revisada a mano, entra otra vez en la cola y se pregunta a la IA.
+- **Sin límite de intentos de contraseña:** la API no bloquea a quien prueba muchas contraseñas seguidas. Antes del despliegue hay que usar una contraseña larga y HTTPS.
+- **`GET /conteo` devuelve una hora exacta y es pública:** incluye la fecha del último registro de cada palabra. Si solo se ha enviado una vez, revela cuándo se escribió.
 - **Clave obligatoria al arrancar:** el cliente de Gemini se crea al importar `clasificador_ia.py`, así que sin `GEMINI_API_KEY` el backend no arranca, aunque nadie llame a la IA.
 - **Persistencia en producción:** un fichero local no sobrevive en plataformas *serverless* (como Vercel) y puede perderse en planes gratuitos que reinician el servicio. Antes del despliegue público hay que elegir un alojamiento con disco persistente o cambiar a una base de datos.
 - **Candado por proceso:** el `threading.Lock` protege los ficheros dentro de un mismo servidor. Si algún día se arrancan varios procesos de Uvicorn (`--workers`), cada uno tendría su candado y podrían pisarse.

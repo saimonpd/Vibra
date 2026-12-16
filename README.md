@@ -28,6 +28,7 @@ Alumno escribe "nervioso" ──► cola de pendientes ──► la IA (Gemini) 
 - **Cuestionario anónimo:** elige una de las 10 emociones predefinidas o escribe tu propia palabra.
 - **Registro y análisis separados:** las emociones conocidas se clasifican al instante con un diccionario; las desconocidas se guardan en una cola de `pendiente` y el alumno no tiene que esperar a la IA.
 - **Clasificación automática con IA:** un temporizador del backend revisa la cola cada minuto y Gemini analiza las palabras pendientes (como máximo 15 por ronda, una sola llamada por palabra aunque se repita). Lo que no es una emoción queda como `no_emocion` para que lo revise una persona.
+- **Panel de administrador:** con contraseña, permite revisar las palabras `no_emocion` y asignarles un sentimiento a mano o eliminarlas.
 - **Nube de palabras:** cuanto más se repite una palabra, más grande se dibuja. El color indica el sentimiento: verde (positivo), gris (neutro) y rojo (negativo).
 - **API documentada:** FastAPI genera una documentación interactiva en `/docs`.
 - **Aviso si el servicio falla:** si el backend no responde, el alumno ve un mensaje claro en lugar de un error técnico.
@@ -78,12 +79,16 @@ Abre `.env` y rellena los valores:
 ```text
 GEMINI_API_KEY=tu_clave_de_gemini
 API_URL=http://127.0.0.1:8000
+ADMIN_PASSWORD=cual_tu_quieras
 ```
 
 | Variable | La usa | Para qué |
 |---|---|---|
 | `GEMINI_API_KEY` | backend | Autenticarse en la API de Gemini |
 | `API_URL` | frontend | Dirección del backend |
+| `ADMIN_PASSWORD` | backend | Contraseña del panel de administrador. Usa letras sin tildes, números y guiones. Si falta, el panel queda cerrado |
+
+Si cambias algún valor, reinicia los servidores: el `.env` solo se lee al arrancar.
 
 Un único `.env` en la raíz sirve para los dos: `load_dotenv()` busca el fichero subiendo de carpeta en carpeta desde el código que lo llama.
 
@@ -153,8 +158,10 @@ Se abre en http://localhost:8501.
 | El cuestionario dice que no ha podido cargar el formulario | Todos | Comprueba que el backend está arrancado, que `API_URL` en `.env` es correcta y que `http://127.0.0.1:8000/salud` responde |
 | `cannot import name 'load_dotenv'` | Todos | Está instalado el paquete equivocado. Desinstala `dotenv` e instala `python-dotenv` |
 | El backend no arranca y el error menciona la clave o `api_key` de Gemini | Todos | Falta `GEMINI_API_KEY` en `.env`, o el `.env` no está en la raíz del proyecto |
-| Una palabra enviada no aparece en la nube | Todos | Es una palabra desconocida y está en la cola: el temporizador la analiza en menos de un minuto (o fuérzalo con `POST /pendientes/procesar`, ver [Uso](#uso)). Si quedó como `no_emocion`, necesita revisión manual |
+| Una palabra enviada no aparece en la nube | Todos | Es una palabra desconocida y está en la cola: el temporizador la analiza en menos de un minuto (o fuérzalo con `POST /admin/pendientes/procesar`, ver [Uso](#uso)). Si quedó como `no_emocion`, revísala en el [panel de administrador](#revisar-palabras-panel-de-administrador) |
 | Las palabras se quedan en `pendiente` y nunca se analizan | Todos | Mira la terminal del backend: los mensajes `[pendientes]` o `[timer]` muestran el error de Gemini (clave incorrecta, cuota agotada, sin conexión...) |
+| Una ruta `/admin/...` responde 401 | Todos | La contraseña falta o no es correcta. Si abres la ruta en la barra del navegador siempre da 401, porque ahí no se puede enviar la cabecera: usa `/docs` o el panel |
+| Una ruta `/admin/...` responde 503, o el panel dice que el acceso no está disponible | Todos | Falta `ADMIN_PASSWORD` en `.env`. Añádela y reinicia el backend |
 
 ## Uso
 
@@ -171,6 +178,15 @@ Si la palabra es una de las 10 conocidas, aparece en la nube al momento. Si no, 
 1. Entra en **Nube**.
 2. Consulta el resultado. Si hay menos de 5 respuestas, la página lo avisa: la nube mejora cuando hay más.
 
+### Revisar palabras (panel de administrador)
+
+1. Entra en **Admin** y escribe la contraseña (`ADMIN_PASSWORD`).
+2. Abre **Revision** en el menú lateral. Verás las palabras que la IA marcó como `no_emocion`, agrupadas y con el número de veces que se enviaron.
+3. Elige qué hacer con cada una. La acción se aplica a todas sus repeticiones:
+   - **Positivo / Neutro / Negativo:** pasa al historial con ese sentimiento y su fecha original, y aparece en la nube.
+   - **Eliminar:** se borra de la cola, previa confirmación. No se puede deshacer.
+4. Pulsa **Cerrar sesión** al terminar. La sesión también se pierde al recargar la página.
+
 ### Analizar las palabras pendientes con la IA
 
 No hace falta hacer nada: al arrancar el backend se activa un temporizador (en la terminal verás `[timer] Procesamiento de pendientes activado`) que cada 60 segundos procesa la cola. Cuando analiza algo, lo muestra en la terminal:
@@ -179,18 +195,20 @@ No hace falta hacer nada: al arrancar el backend se activa un temporizador (en l
 [timer] {'analizadas': 3, 'movidas': 2, 'revision_manual': 1}
 ```
 
-Si quieres forzar una ronda sin esperar al minuto (por ejemplo, para hacer pruebas), llama a esta ruta. Cada llamada procesa como máximo 15 palabras distintas.
+Si quieres forzar una ronda sin esperar al minuto (por ejemplo, para hacer pruebas), llama a esta ruta con la contraseña de administrador en la cabecera `X-Admin-Password`. Cada llamada procesa como máximo 15 palabras distintas.
 
 **Windows (PowerShell)**
 
 ```powershell
-Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/pendientes/procesar
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/admin/pendientes/procesar `
+  -Headers @{ "X-Admin-Password" = "tu_contraseña" }
 ```
 
 **macOS (Terminal)**
 
 ```bash
-curl -X POST http://127.0.0.1:8000/pendientes/procesar
+curl -X POST http://127.0.0.1:8000/admin/pendientes/procesar \
+  -H "X-Admin-Password: tu_contraseña"
 ```
 
 Respuesta:
@@ -223,7 +241,7 @@ Respuesta:
 { "palabra": "motivado", "sentimiento": "positivo", "fecha": "2026-11-23T09:26:19" }
 ```
 
-También puedes probar todas las rutas desde <http://127.0.0.1:8000/docs>.
+También puedes probar todas las rutas desde <http://127.0.0.1:8000/docs>. Para las de administrador, pulsa antes **Authorize** y escribe la contraseña.
 
 ## Estructura del proyecto
 
@@ -232,7 +250,7 @@ Vibra/
 ├── backend/
 │   ├── main.py                          # Rutas de la API y temporizador de la cola (lifespan)
 │   ├── schemas/
-│   │   └── palabra_schema.py            # Modelos Pydantic (Entrada, EntradaGuardada, ConteoPalabra)
+│   │   └── palabra_schema.py            # Modelos Pydantic de entrada y salida
 │   ├── database/
 │   │   ├── palabras.jsonl               # Historial: palabras ya clasificadas (se genera solo)
 │   │   ├── pendientes.jsonl             # Cola: palabras que esperan a la IA o a una persona
@@ -242,11 +260,13 @@ Vibra/
 │       ├── analizador.py                # Clasifica con el diccionario de 10 emociones
 │       ├── clasificador_ia.py           # Llamada a Gemini
 │       ├── gestor_pendientes.py         # Procesa la cola de pendientes con la IA
+│       ├── revision.py                  # Revisión manual: listar, clasificar y eliminar
+│       ├── autenticacion.py             # Comprueba la contraseña de administrador
 │       └── conteo_palabras.py           # Cuenta palabras por sentimiento
 ├── frontend/
 │   ├── app.py                           # Navegación entre páginas
-│   ├── views/                           # inicio.py, registro.py, nube.py
-│   └── utils/                           # grafico_nube.py, lista_emociones.py
+│   ├── views/                           # inicio.py, registro.py, nube.py, admin.py (acceso), revision.py
+│   └── utils/                           # grafico_nube.py, lista_emociones.py, api_admin.py
 ├── arquitectura.md                      # Cómo encajan las piezas y por qué
 ├── referencia-api.md                    # Rutas, parámetros y respuestas
 ├── example.env                          # Plantilla de variables de entorno
@@ -264,6 +284,8 @@ Cada módulo (`backend/` y `frontend/`) tiene su propio entorno virtual `venv/` 
 
 Las palabras son anónimas: la aplicación **no guarda quién las escribe**. Solo se almacenan la palabra, su sentimiento y la fecha.
 
+El historial completo solo se puede consultar con la contraseña de administrador, y el panel de revisión no muestra fechas.
+
 Para clasificar las palabras desconocidas se envía **solo la palabra** a la API de Gemini (Google), sin fecha ni ningún dato del alumno.
 
 ## Hoja de ruta
@@ -277,7 +299,7 @@ Para clasificar las palabras desconocidas se envía **solo la palabra** a la API
 - [x] Separar registro y análisis: cola de pendientes
 - [x] Clasificar con IA (Gemini) las palabras pendientes, máximo 15 por ronda
 - [x] Temporizador que procese la cola automáticamente cada minuto
-- [ ] Panel de administrador para revisar las palabras `no_emocion` y reintentar o asignar el sentimiento a mano
+- [x] Panel de administrador para revisar las palabras `no_emocion`: asignar el sentimiento a mano o eliminarlas
 - [ ] Selector General / Hoy / Otro día en la página Nube
 - [ ] Guardar la respuesta en local si la API no está disponible y reenviarla después
 - [ ] Despliegue público
