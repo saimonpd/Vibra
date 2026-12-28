@@ -3,14 +3,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from datetime import datetime
 from pathlib import Path
-from schemas.palabra_schema import Entrada, EntradaGuardada, PalabraRevision, ClasificacionManual
+from schemas.palabra_schema import Entrada, EntradaGuardada, PalabraRevision, ClasificacionManual, EntradaConFecha
 from utils.autenticacion import comprobar_admin
 from utils.revision import listar_revision, eliminar, clasificar_manual
 import asyncio
 from contextlib import asynccontextmanager
 from database.repository.palabras_repository import RepositorioPalabras
 from utils.analizador import clasificar
-from utils.conteo_palabras import ConteoPalabra, conteo_palabras
+from utils.conteo_palabras import ConteoPalabra, conteo_palabras    
 from schemas.palabra_schema import Entrada, EntradaGuardada
 from utils.gestor_pendientes import procesar_pendientes
 
@@ -64,22 +64,17 @@ app.add_middleware( # añade un middleware a mi web: capa intermedia que interce
 # ------RUTAS ABIERTAS------
 
 @app.post("/palabras", response_model=EntradaGuardada)
-def anadir_palabra(entrada: Entrada):
+def anadir_palabra(entrada: EntradaConFecha):
     """Recibe una palabra, calcula su sentimiento y la guarda."""
+    ahora = datetime.now()
+    # Si llega con fecha (reenvío del frontend) se respeta, pero nunca una futura
+    fecha = min(entrada.fecha or ahora, ahora).isoformat(timespec="seconds")
+
     palabra = entrada.palabra
     palabra_analizada = clasificar(palabra)
     if palabra_analizada in ["positivo", "negativo", "neutro"]:
-        return repo.guardar(
-            palabra=palabra,
-            sentimiento=palabra_analizada,
-            fecha=datetime.now().isoformat(timespec="seconds"),
-        )
-    else:
-        return repo_pendientes.guardar(
-                palabra=palabra,
-                sentimiento="pendiente",
-                fecha=datetime.now().isoformat(timespec="seconds"),
-        )
+        return repo.guardar(palabra=palabra, sentimiento=palabra_analizada, fecha=fecha)
+    return repo_pendientes.guardar(palabra=palabra, sentimiento="pendiente", fecha=fecha)
 
 @app.get("/conteo", response_model=list[ConteoPalabra])
 def conteo(dia: str | None = None):

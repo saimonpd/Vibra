@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, NaiveDatetime
 from typing import Literal
 
 class Entrada(BaseModel):
@@ -24,3 +24,6 @@ class PalabraRevision(BaseModel):
 class ClasificacionManual(Entrada):
     """Lo que envía el panel: la palabra y el sentimiento elegido a mano."""
     sentimiento: Literal["positivo", "neutro", "negativo"]
+
+class EntradaConFecha(Entrada):
+    fecha: NaiveDatetime | None = None
