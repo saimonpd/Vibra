@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import threading
 from datetime import datetime
@@ -8,6 +9,7 @@ import requests
 from dotenv import load_dotenv
 
 load_dotenv()
+logger = logging.getLogger("vibra.envio")
 API_URL = os.getenv("API_URL", "http://127.0.0.1:8000")
 FICHERO = Path(__file__).parent.parent / "datos" / "sin_enviar.jsonl"
 
@@ -25,15 +27,15 @@ def enviar_palabra(palabra: str, fecha: str | None = None) -> str:
     try:
         respuesta = requests.post(f"{API_URL}/palabras", json=datos, timeout=5)
     except requests.exceptions.RequestException as error:
-        print(f"[envio] No se pudo conectar con la API: {error}")
+        logger.error(f"[envio] No se pudo conectar con la API: {error}")
         return "sin_servicio"
 
     if respuesta.status_code == 200:
         return "ok"
     if respuesta.status_code == 422:  # datos no válidos: reintentar no lo arregla
-        print(f"[envio] Palabra rechazada: {respuesta.text}")
+        logger.warning("[envio] La API ha rechazado una palabra (422)")
         return "rechazada"
-    print(f"[envio] La API respondió {respuesta.status_code}")
+    logger.error(f"[envio] La API respondió {respuesta.status_code}")
     return "sin_servicio"
 
 

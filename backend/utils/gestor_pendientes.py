@@ -1,5 +1,9 @@
+import logging
+
 from database.repository.palabras_repository import RepositorioPalabras
 from utils.clasificador_ia import clasificador_IA
+
+logger = logging.getLogger("vibra.pendientes")
 
 SENTIMIENTOS_VALIDOS = {"positivo", "neutro", "negativo"}
 MAX_LLAMADAS_IA = 15 
@@ -32,8 +36,12 @@ def procesar_pendientes(
         except Exception as error:
             # Si Gemini falla, lo más probable es que falle con todas:
             # paramos esta ronda y el resto se reintenta en el siguiente minuto.
-            print(f"[pendientes] Error de la IA con '{palabra}': {error}")
+            logger.error(f"[pendientes] Error de la IA, se reintentará: {error}")
             break
+
+    inesperadas = [r for r in resultados.values() if r not in SENTIMIENTOS_VALIDOS | {"no_emocion"}]
+    if inesperadas:
+        logger.warning(f"[pendientes] La IA dio {len(inesperadas)} respuesta(s) no válida(s): siguen pendientes")
 
     # 3b - Decidir qué hacer con cada registro
     procesados: set[tuple[str, str]] = set()   # (palabra, fecha) ya movidos al historial

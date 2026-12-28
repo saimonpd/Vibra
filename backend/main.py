@@ -1,8 +1,28 @@
-from fastapi import APIRouter, Depends, FastAPI, HTTPException  
+import logging
+import sys
+from pathlib import Path
+from utils.configuracion import ErrorConfiguracion, comprobar_configuracion
+from utils.registro_logs import configurar_logs
+
+configurar_logs()
+logger = logging.getLogger("vibra.api")
+
+FICHERO_PALABRAS = Path(__file__).parent / "database" / "palabras.jsonl"
+FICHERO_PENDIENTES = Path(__file__).parent / "database" / "pendientes.jsonl"
+
+# Va ANTES del resto de imports: clasificador_ia crea el cliente de Gemini al importarse
+# y sin la clave fallaría con un error mucho menos claro.
+try:
+    comprobar_configuracion([FICHERO_PALABRAS, FICHERO_PENDIENTES])
+except ErrorConfiguracion as error:
+    logger.critical(f"Vibra no puede arrancar:\n{error}")
+    sys.exit(1)
+
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from datetime import datetime
-from pathlib import Path
 from schemas.palabra_schema import Entrada, EntradaGuardada, PalabraRevision, ClasificacionManual, EntradaConFecha
 from utils.autenticacion import comprobar_admin
 from utils.revision import listar_revision, eliminar, clasificar_manual
@@ -16,9 +36,6 @@ from utils.gestor_pendientes import procesar_pendientes
 
 admin = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(comprobar_admin)])
 
-FICHERO_PALABRAS = Path(__file__).parent / "database" / "palabras.jsonl"
-FICHERO_PENDIENTES = Path(__file__).parent / "database" / "pendientes.jsonl"
-
 repo = RepositorioPalabras(FICHERO_PALABRAS)
 repo_pendientes = RepositorioPalabras(FICHERO_PENDIENTES)
 
@@ -30,16 +47,16 @@ async def bucle_pendientes():
         try:
             resultado = await asyncio.to_thread(procesar_pendientes, repo, repo_pendientes)
             if resultado["analizadas"] > 0:
-                print(f"[timer] {resultado}")
-        except Exception as error:
-            print(f"[timer] Error procesando pendientes: {error}")
+                logger.info(f"[timer] {resultado}")
+        except Exception:
+            logger.exception("[timer] Error procesando pendientes")
 
         await asyncio.sleep(INTERVALO_SEGUNDOS)
 
 @asynccontextmanager
 async def lifespan(app:FastAPI):
     tarea = asyncio.create_task(bucle_pendientes())
-    print(["[timer] Procesamiento de pendientes activato"])
+    logger.info("[timer] Procesamiento de pendientes activado")
     yield
     tarea.cancel()
 
@@ -60,6 +77,12 @@ app.add_middleware( # añade un middleware a mi web: capa intermedia que interce
     allow_methods=["*"], # define los metodos HTTP permitidos ( GET, POST, PUT...) que te pueden hacer
     allow_headers=["*"], # controla que cabeceras HTTP custom pueden enviarme (Authorization, Content-Type...)
 )
+
+@app.exception_handler(Exception)
+def error_inesperado(request: Request, error: Exception):
+    """Cualquier error no previsto queda en el log; el cliente solo recibe un mensaje genérico."""
+    logger.error(f"Error inesperado en {request.method} {request.url.path}", exc_info=error)
+    return JSONResponse(status_code=500, content={"detail": "Error interno del servidor"})
 
 # ------RUTAS ABIERTAS------
 

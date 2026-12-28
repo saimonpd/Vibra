@@ -1,0 +1,3 @@
+# Lo necesario para ejecutar los tests (incluye las dependencias normales)
+-r requirements.txt
+pytest

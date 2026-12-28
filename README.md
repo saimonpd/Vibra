@@ -294,6 +294,7 @@ Cada módulo (`backend/` y `frontend/`) tiene su propio entorno virtual `venv/` 
 
 - [Referencia de la API](referencia-api.md): rutas, parámetros, respuestas y errores.
 - [Arquitectura y decisiones de diseño](arquitectura.md): cómo se conectan las piezas y por qué se hicieron así.
+- [Tests](tests.md): qué comprueban, cómo ejecutarlos y cómo añadir uno nuevo.
 
 ## Privacidad
 
@@ -319,6 +320,7 @@ Para clasificar las palabras desconocidas se envía **solo la palabra** a la API
 - [x] Panel de administrador para revisar las palabras `no_emocion`: asignar el sentimiento a mano o eliminarlas
 - [x] Selector General / Hoy / Otro día en la página Nube
 - [x] Guardar la respuesta en local si la API no está disponible y reenviarla después
+- [x] Tests
 - [ ] Despliegue público
 
 ## Autoría

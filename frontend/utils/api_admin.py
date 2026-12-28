@@ -1,9 +1,11 @@
+import logging
 import os
 
 import requests
 from dotenv import load_dotenv
 
 load_dotenv()
+logger = logging.getLogger("vibra.admin")
 API_URL = os.getenv("API_URL", "http://127.0.0.1:8000")
 
 
@@ -18,5 +20,5 @@ def peticion_admin(metodo: str, ruta: str, password: str, datos: dict | None = N
             timeout=5,
         )
     except requests.exceptions.RequestException as error:
-        print(f"[admin] No se pudo conectar con la API: {error}")
+        logger.error(f"[admin] No se pudo conectar con la API: {error}")
         return None

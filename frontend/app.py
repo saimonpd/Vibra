@@ -1,4 +1,12 @@
+import logging
+
 import streamlit as st
+
+from utils.configuracion import problema_configuracion
+from utils.registro_logs import configurar_logs
+
+configurar_logs()
+logger = logging.getLogger("vibra.app")
 
 # Configuracion global de pagina
 st.set_page_config(
@@ -7,6 +15,13 @@ st.set_page_config(
     layout="centered",
     initial_sidebar_state="expanded",
 )
+
+# Sin lo imprescindible no se carga ninguna página
+problema = problema_configuracion()
+if problema:
+    logger.critical(f"Vibra no puede funcionar: {problema}")
+    st.error("Vibra no está disponible ahora mismo. Avisa al responsable.")
+    st.stop()
 
 es_admin = "admin_password" in st.session_state
 
@@ -25,4 +40,8 @@ pg = st.navigation(
         "Admin": [pagina_revision] if es_admin else [pagina_acceso]
     }
 )
-pg.run()
+try:
+    pg.run()
+except Exception:  # st.stop() y st.rerun() no entran aquí: no heredan de Exception
+    logger.exception("Error inesperado en una página")
+    st.error("Ha ocurrido un error inesperado. Inténtalo de nuevo o avisa al responsable.")

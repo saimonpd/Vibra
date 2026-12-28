@@ -1,3 +1,4 @@
+import logging
 import os
 from datetime import date
 
@@ -20,7 +21,8 @@ def obtener_conteo(dia: str | None = None) -> list[dict] | None:
         respuesta = requests.get(f"{API_URL}/conteo", params={"dia": dia}, timeout=5)
         respuesta.raise_for_status()  # convierte 4xx/5xx en excepción
         return respuesta.json()
-    except requests.exceptions.RequestException:
+    except requests.exceptions.RequestException as error:
+        logging.getLogger("vibra.nube").error(f"[nube] No se pudo obtener el conteo: {error}")
         return None
 
 

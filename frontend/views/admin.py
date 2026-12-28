@@ -1,3 +1,5 @@
+import logging
+
 import streamlit as st
 
 from utils.api_admin import peticion_admin
@@ -21,4 +23,4 @@ if enviado:
         st.error("Contraseña incorrecta.")
     else:
         st.error("El acceso de administrador no está disponible.")
-        print(f"[admin] Error {respuesta.status_code}: {respuesta.text}")
+        logging.getLogger("vibra.admin").error(f"[admin] Error {respuesta.status_code}: {respuesta.text}")
