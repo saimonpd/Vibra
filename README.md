@@ -300,7 +300,7 @@ Para clasificar las palabras desconocidas se envía **solo la palabra** a la API
 - [x] Clasificar con IA (Gemini) las palabras pendientes, máximo 15 por ronda
 - [x] Temporizador que procese la cola automáticamente cada minuto
 - [x] Panel de administrador para revisar las palabras `no_emocion`: asignar el sentimiento a mano o eliminarlas
-- [ ] Selector General / Hoy / Otro día en la página Nube
+- [x] Selector General / Hoy / Otro día en la página Nube
 - [ ] Guardar la respuesta en local si la API no está disponible y reenviarla después
 - [ ] Despliegue público
 
