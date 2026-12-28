@@ -19,16 +19,37 @@ Navegador ──► Streamlit (frontend, :8501) ──HTTP/JSON──► FastAPI
                                            ──►  database/pendientes.jsonl (cola)
 ```
 
+Si la API no responde, el frontend guarda las palabras en su propio fichero, `frontend/datos/sin_enviar.jsonl`, hasta que pueda enviarlas.
+
 ## Qué pasa cuando un alumno envía una palabra
 
 1. El alumno elige una emoción o escribe una palabra en `views/registro.py`.
-2. El frontend hace `POST /palabras` con `{"palabra": "..."}`.
-3. FastAPI valida el cuerpo con el modelo `Entrada` de `schemas/` (1 a 30 caracteres).
+2. El frontend llama a `enviar_palabra()` (`utils/envio_palabras.py`), que hace `POST /palabras` con `{"palabra": "..."}`. Si la API no responde, ver [Qué pasa si la API no está disponible](#qué-pasa-si-la-api-no-está-disponible).
+3. FastAPI valida el cuerpo con el modelo `EntradaConFecha` de `schemas/` (palabra de 1 a 30 caracteres y fecha opcional).
 4. `main.py` llama a `clasificar()`, que normaliza la palabra **solo para compararla** y la busca en el diccionario de 10 emociones. La palabra se guarda tal como llegó (ver [Limitaciones conocidas](#limitaciones-conocidas)).
 5. `main.py` decide dónde se guarda:
    - Si es conocida → `repo.guardar()` añade una línea a `palabras.jsonl` (historial).
    - Si no → `repo_pendientes.guardar()` la añade a `pendientes.jsonl` (cola) con sentimiento `pendiente`. Este valor se escribe fijo en `main.py`, no se copia de lo que devuelva `clasificar()`: así ningún valor inesperado (como `null`) puede dejar un registro atascado en la cola.
 6. La API responde al momento con el registro guardado. El alumno **nunca espera a la IA**.
+
+## Qué pasa si la API no está disponible
+
+```text
+enviar_palabra() ──► "ok"            → se da las gracias al alumno
+                 ──► "rechazada"     → la API responde 422: se pide otra palabra
+                 ──► "sin_servicio"  → guardar_sin_enviar() ──► frontend/datos/sin_enviar.jsonl
+                                                                        │
+alguien abre o usa el Cuestionario ──► reenviar_guardadas() ◄───────────┘
+                                             │
+                                             └──► POST /palabras con la fecha original
+```
+
+1. Si no hay conexión, se agota el tiempo de espera (5 segundos) o la API responde con un error distinto de 422, la palabra se guarda en `sin_enviar.jsonl` con la fecha y hora del momento. El alumno ve que su respuesta está guardada.
+2. Cada vez que se ejecuta `views/registro.py`, `reenviar_guardadas()` intenta enviar lo que haya en el fichero, en orden.
+3. Si un envío falla porque la API sigue caída, se detiene y conserva esa palabra y las siguientes. Si la API rechaza una palabra con 422, se descarta: reintentarla daría siempre el mismo resultado y bloquearía al resto.
+4. Cuando no queda ninguna, el fichero se borra.
+
+No hay que confundir los dos ficheros de espera: `sin_enviar.jsonl` (frontend) espera a que vuelva **la API**; `pendientes.jsonl` (backend) espera a **la IA o a una persona**.
 
 ## Qué pasa con las palabras pendientes
 
@@ -47,7 +68,17 @@ Navegador ──► Streamlit (frontend, :8501) ──HTTP/JSON──► FastAPI
    - **Positivo / Neutro / Negativo** → `clasificar_manual()` copia los registros al historial con su fecha original y después los quita de la cola.
    - **Eliminar** → `eliminar()` los borra de la cola, previa confirmación.
 
-Cuando alguien abre la página **Nube**, el recorrido es el inverso: `GET /conteo` agrupa los registros del historial y `generar_nube()` dibuja el resultado. Las palabras de la cola todavía no aparecen.
+## Qué pasa cuando alguien abre la nube
+
+`views/nube.py` traduce el selector a un valor de `dia` y hace siempre la misma petición:
+
+| Opción | `dia` | Petición |
+|---|---|---|
+| General | `None` | `GET /conteo` |
+| Hoy | la fecha de hoy | `GET /conteo?dia=AAAA-MM-DD` |
+| Otro día | la elegida en el calendario | `GET /conteo?dia=AAAA-MM-DD` |
+
+`GET /conteo` agrupa los registros del historial y `generar_nube()` dibuja el resultado. Las palabras de la cola todavía no aparecen.
 
 ## Responsabilidades por capa
 
@@ -63,12 +94,13 @@ Cuando alguien abre la página **Nube**, el recorrido es el inverso: `GET /conte
 | Lógica | `revision.py` | Listar, clasificar y eliminar las palabras `no_emocion` | Conocer HTTP ni contraseñas |
 | Seguridad | `autenticacion.py` | Comprobar la contraseña de administrador | Conocer las palabras ni los ficheros |
 | Lógica | `conteo_palabras.py` | Agrupar y contar registros | Acceder al fichero (pide los datos al repositorio) |
+| Frontend | `envio_palabras.py` | Enviar palabras a la API, guardar las que fallan y reenviarlas | Pintar la interfaz ni clasificar |
 
 ## Decisiones de diseño
 
 ### El frontend solo habla con la API
 
-Streamlit nunca abre los ficheros `.jsonl`. Así, si algún día se sustituyen por una base de datos, solo cambia el repositorio; la interfaz ni se entera.
+Streamlit nunca abre los ficheros `.jsonl` del backend. El único fichero que maneja es el suyo, `sin_enviar.jsonl`, que es una sala de espera y no una fuente de datos: la nube nunca lo lee. Así, si algún día los del backend se sustituyen por una base de datos, solo cambia el repositorio; la interfaz ni se entera.
 
 ### Capa de repositorio
 
@@ -76,7 +108,7 @@ Todo el acceso a ficheros vive en una clase. La misma clase sirve para el histor
 
 ### Modelos en `schemas/`
 
-Los modelos Pydantic (`Entrada`, `EntradaGuardada`, `ConteoPalabra`) viven en su propia carpeta. Los usan tanto `main.py` como `utils/`, y así ninguno tiene que importar del otro.
+Los modelos Pydantic (`Entrada`, `EntradaConFecha`, `EntradaGuardada`, `ConteoPalabra`...) viven en su propia carpeta. Los usan tanto `main.py` como `utils/`, y así ninguno tiene que importar del otro.
 
 ### JSON Lines en lugar de un array JSON
 
@@ -149,9 +181,21 @@ La revisión solo toca registros `no_emocion`; los `pendiente` son del temporiza
 
 Los fallos de la IA dejan la palabra en `pendiente` y el temporizador ya los reintenta. Una `no_emocion` sí tuvo respuesta, y preguntar otra vez con el mismo modelo y el mismo prompt gastaría cuota para obtener, casi siempre, lo mismo.
 
-### El servidor pone el sentimiento y la fecha
+### El servidor pone el sentimiento; la fecha, salvo en los reenvíos
 
-El cliente solo envía la palabra. Así nadie puede falsear la hora ni elegir el sentimiento que quiere que se muestre. La fecha se conserva al pasar de la cola al historial, para que la palabra cuente en el día en que se escribió y no en el día en que se analizó.
+En un envío normal el cliente solo manda la palabra y el servidor pone la fecha. En un reenvío, el frontend manda también la fecha original: si la API cae el lunes y vuelve el martes, las palabras del lunes deben contar el lunes, o el selector de días de la nube mostraría datos falsos. Si llega una fecha futura, el servidor la cambia por la actual.
+
+El sentimiento lo calcula siempre el servidor: nadie puede elegir el que quiere que se muestre. La fecha también se conserva al pasar de la cola al historial, para que la palabra cuente en el día en que se escribió y no en el día en que se analizó.
+
+### El formulario se muestra aunque la API esté caída
+
+Antes, el cuestionario consultaba `GET /salud` y ocultaba el formulario si la API no respondía. Ahora se muestra siempre: es justo en ese momento cuando hace falta poder guardar la respuesta.
+
+### El reenvío ocurre con las visitas
+
+Streamlit solo ejecuta el código de una página cuando alguien la abre o interactúa con ella. Por eso el reenvío se lanza desde el Cuestionario y no con un temporizador: no necesita procesos en segundo plano, a cambio de que las palabras esperen hasta la siguiente visita.
+
+Streamlit atiende a cada alumno en un hilo distinto, así que `envio_palabras.py` usa un `threading.Lock`, igual que el repositorio del backend.
 
 ### Normalizar antes de comparar
 
@@ -176,4 +220,7 @@ La llamada a Gemini se hace desde FastAPI y la clave se lee de `.env`, que no se
 - **Clave obligatoria al arrancar:** el cliente de Gemini se crea al importar `clasificador_ia.py`, así que sin `GEMINI_API_KEY` el backend no arranca, aunque nadie llame a la IA.
 - **Persistencia en producción:** un fichero local no sobrevive en plataformas *serverless* (como Vercel) y puede perderse en planes gratuitos que reinician el servicio. Antes del despliegue público hay que elegir un alojamiento con disco persistente o cambiar a una base de datos.
 - **Candado por proceso:** el `threading.Lock` protege los ficheros dentro de un mismo servidor. Si algún día se arrancan varios procesos de Uvicorn (`--workers`), cada uno tendría su candado y podrían pisarse.
-- **Cuestionario sin conexión:** si la API no responde, la respuesta se pierde. Está en la hoja de ruta guardarla en local y reenviarla después.
+- **Reenvío ligado a las visitas:** las palabras sin enviar no salen en cuanto vuelve la API, sino la siguiente vez que alguien abre o usa el Cuestionario.
+- **Posibles duplicados al reenviar:** si la API guarda la palabra pero tarda más de 5 segundos en responder, el frontend la da por no enviada y la manda otra vez.
+- **Fecha falsificable:** `POST /palabras` es pública y acepta una fecha pasada, así que quien llame a la API directamente puede registrar palabras en días anteriores.
+- **`sin_enviar.jsonl` depende del disco del frontend:** en plataformas con disco temporal (como Streamlit Community Cloud), un reinicio antes del reenvío borra esas palabras.

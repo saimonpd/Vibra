@@ -46,7 +46,7 @@ Cada registro tiene tres campos, tanto en el historial como en la cola:
 |---|---|---|
 | `palabra` | texto | Palabra tal como la envió el cliente (sin normalizar: `Agobiado` y `agobiado` se guardan distintas) |
 | `sentimiento` | texto | Ver la tabla siguiente |
-| `fecha` | texto (ISO 8601) | Fecha y hora del envío, sin zona horaria. La pone siempre el servidor y se conserva al pasar de la cola al historial |
+| `fecha` | texto (ISO 8601) | Fecha y hora del envío, sin zona horaria. La pone el servidor, salvo que el cliente la envíe (reenvíos del frontend), y se conserva al pasar de la cola al historial |
  
 Valores de `sentimiento`:
  
@@ -60,16 +60,23 @@ Valores de `sentimiento`:
  
 ## POST /palabras
  
-Registra una palabra. El cliente solo envía la palabra: el sentimiento y la fecha los calcula el servidor. Esta ruta **no llama a la IA**: solo consulta el diccionario de emociones conocidas.
+Registra una palabra. Normalmente el cliente solo envía la palabra: el sentimiento lo calcula siempre el servidor, y la fecha también si no se indica. Esta ruta **no llama a la IA**: solo consulta el diccionario de emociones conocidas.
  
 **Cuerpo de la petición**
  
 | Campo | Tipo | Obligatorio | Restricciones |
 |---|---|---|---|
 | `palabra` | texto | Sí | Entre 1 y 30 caracteres |
+| `fecha` | texto (ISO 8601) | No | Sin zona horaria. Si falta, se usa la hora del servidor; si es futura, se cambia por la actual |
  
 ```json
 { "palabra": "motivado" }
+```
+
+Reenvío de una palabra que no se pudo enviar en su momento:
+
+```json
+{ "palabra": "motivado", "fecha": "2026-12-20T10:00:00" }
 ```
  
 **Respuesta 200 — palabra conocida** (se guarda en el historial)
@@ -88,7 +95,7 @@ Registra una palabra. El cliente solo envía la palabra: el sentimiento y la fec
  
 | Código | Cuándo ocurre |
 |---|---|
-| 422 | El cuerpo no cumple las restricciones (por ejemplo, `palabra` vacía o de más de 30 caracteres) |
+| 422 | El cuerpo no cumple las restricciones (por ejemplo, `palabra` vacía o de más de 30 caracteres, o `fecha` con formato incorrecto o con zona horaria) |
  
 ## GET /admin/listapalabras
  
@@ -113,7 +120,7 @@ Si el fichero no existe todavía, devuelve una lista vacía (`[]`).
  
 ## GET /conteo
  
-Agrupa los registros del historial por pareja (`palabra`, `sentimiento`) y ordena el resultado de más a menos repetida. Es la ruta que usa la página **Nube**.
+Agrupa los registros del historial por pareja (`palabra`, `sentimiento`) y ordena el resultado de más a menos repetida. Es la ruta que usa la página **Nube**: sin `dia` en la vista General y con `dia` en Hoy y Otro día.
  
 **Parámetros de consulta**
  
@@ -139,7 +146,7 @@ Agrupa los registros del historial por pareja (`palabra`, `sentimiento`) y orden
  
 ## GET /salud
  
-Comprueba que la API responde y cuenta los registros del historial (no cuenta la cola). El cuestionario la consulta antes de mostrar el formulario.
+Comprueba que la API responde y cuenta los registros del historial (no cuenta la cola). Sirve para comprobar el servicio a mano o con una herramienta de monitorización; el frontend no la usa.
  
 **Respuesta 200**
  

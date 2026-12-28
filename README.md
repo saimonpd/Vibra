@@ -30,8 +30,10 @@ Alumno escribe "nervioso" ──► cola de pendientes ──► la IA (Gemini) 
 - **Clasificación automática con IA:** un temporizador del backend revisa la cola cada minuto y Gemini analiza las palabras pendientes (como máximo 15 por ronda, una sola llamada por palabra aunque se repita). Lo que no es una emoción queda como `no_emocion` para que lo revise una persona.
 - **Panel de administrador:** con contraseña, permite revisar las palabras `no_emocion` y asignarles un sentimiento a mano o eliminarlas.
 - **Nube de palabras:** cuanto más se repite una palabra, más grande se dibuja. El color indica el sentimiento: verde (positivo), gris (neutro) y rojo (negativo).
+- **Nube por días:** un selector permite ver todas las respuestas (General), las de hoy o las de otro día.
 - **API documentada:** FastAPI genera una documentación interactiva en `/docs`.
-- **Aviso si el servicio falla:** si el backend no responde, el alumno ve un mensaje claro en lugar de un error técnico.
+- **Ninguna respuesta se pierde si cae el backend:** el frontend guarda la palabra con su fecha en un fichero local y la reenvía cuando el servicio vuelve.
+- **Aviso si el servicio falla:** el alumno ve un mensaje claro en lugar de un error técnico.
 
 ## Tecnologías
 
@@ -155,7 +157,8 @@ Se abre en http://localhost:8501.
 | `externally-managed-environment` al instalar | macOS | Estás instalando fuera del entorno virtual. Actívalo con `source venv/bin/activate` y comprueba que ves `(venv)` |
 | Error compilando `wordcloud` u otra librería | macOS | Instala las herramientas de compilación: `xcode-select --install` y reintenta |
 | No veo el archivo `.env` en Finder | macOS | Los archivos que empiezan por punto están ocultos. Pulsa `Cmd + Shift + .` o ábrelo con `nano .env` |
-| El cuestionario dice que no ha podido cargar el formulario | Todos | Comprueba que el backend está arrancado, que `API_URL` en `.env` es correcta y que `http://127.0.0.1:8000/salud` responde |
+| El cuestionario dice que ha guardado la respuesta y que se enviará cuando vuelva el servicio | Todos | El frontend no puede hablar con la API; la palabra está a salvo en `frontend/datos/sin_enviar.jsonl`. Comprueba que el backend está arrancado, que `API_URL` en `.env` es correcta y que `http://127.0.0.1:8000/salud` responde |
+| El backend ha vuelto, pero `sin_enviar.jsonl` sigue ahí | Todos | El reenvío se hace al abrir o usar la página **Cuestionario**: ábrela o recárgala. Si continúa, mira los mensajes `[envio]` en la terminal del frontend |
 | `cannot import name 'load_dotenv'` | Todos | Está instalado el paquete equivocado. Desinstala `dotenv` e instala `python-dotenv` |
 | El backend no arranca y el error menciona la clave o `api_key` de Gemini | Todos | Falta `GEMINI_API_KEY` en `.env`, o el `.env` no está en la raíz del proyecto |
 | Una palabra enviada no aparece en la nube | Todos | Es una palabra desconocida y está en la cola: el temporizador la analiza en menos de un minuto (o fuérzalo con `POST /admin/pendientes/procesar`, ver [Uso](#uso)). Si quedó como `no_emocion`, revísala en el [panel de administrador](#revisar-palabras-panel-de-administrador) |
@@ -173,10 +176,16 @@ Se abre en http://localhost:8501.
 
 Si la palabra es una de las 10 conocidas, aparece en la nube al momento. Si no, entra en la cola de pendientes y aparece cuando la IA la analiza (normalmente en menos de un minuto).
 
+Si el backend está caído, la palabra se guarda en el frontend y se envía, con su fecha original, la próxima vez que alguien abra o use el Cuestionario con el servicio ya disponible.
+
 ### Ver la nube de la clase
 
 1. Entra en **Nube**.
-2. Consulta el resultado. Si hay menos de 5 respuestas, la página lo avisa: la nube mejora cuando hay más.
+2. Elige qué quieres ver:
+   - **General:** todas las respuestas.
+   - **Hoy:** solo las de hoy.
+   - **Otro día:** aparece un calendario para elegir la fecha.
+3. Consulta el resultado. Si hay menos de 5 respuestas, la página lo avisa: la nube mejora cuando hay más.
 
 ### Revisar palabras (panel de administrador)
 
@@ -266,7 +275,13 @@ Vibra/
 ├── frontend/
 │   ├── app.py                           # Navegación entre páginas
 │   ├── views/                           # inicio.py, registro.py, nube.py, admin.py (acceso), revision.py
-│   └── utils/                           # grafico_nube.py, lista_emociones.py, api_admin.py
+│   ├── utils/
+│   │   ├── envio_palabras.py            # Envía palabras a la API; si falla, las guarda y las reenvía
+│   │   ├── grafico_nube.py              # Dibuja la nube
+│   │   ├── lista_emociones.py           # Las 10 emociones del cuestionario
+│   │   └── api_admin.py                 # Llamadas a las rutas /admin
+│   └── datos/
+│       └── sin_enviar.jsonl             # Palabras sin enviar (solo existe si la API ha fallado; no se sube a Git)
 ├── arquitectura.md                      # Cómo encajan las piezas y por qué
 ├── referencia-api.md                    # Rutas, parámetros y respuestas
 ├── example.env                          # Plantilla de variables de entorno
@@ -283,6 +298,8 @@ Cada módulo (`backend/` y `frontend/`) tiene su propio entorno virtual `venv/` 
 ## Privacidad
 
 Las palabras son anónimas: la aplicación **no guarda quién las escribe**. Solo se almacenan la palabra, su sentimiento y la fecha.
+
+Si el backend no está disponible, la palabra y su fecha se guardan de forma temporal en el servidor del frontend (`frontend/datos/`, excluido de Git) y se borran de ahí al enviarse.
 
 El historial completo solo se puede consultar con la contraseña de administrador, y el panel de revisión no muestra fechas.
 
@@ -301,7 +318,7 @@ Para clasificar las palabras desconocidas se envía **solo la palabra** a la API
 - [x] Temporizador que procese la cola automáticamente cada minuto
 - [x] Panel de administrador para revisar las palabras `no_emocion`: asignar el sentimiento a mano o eliminarlas
 - [x] Selector General / Hoy / Otro día en la página Nube
-- [ ] Guardar la respuesta en local si la API no está disponible y reenviarla después
+- [x] Guardar la respuesta en local si la API no está disponible y reenviarla después
 - [ ] Despliegue público
 
 ## Autoría
